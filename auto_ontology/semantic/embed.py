@@ -71,7 +71,16 @@ class SemanticEmbedder:
         term: dict[str, Any],
         attrs: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """The rows :meth:`embed_term` would write, embedded but not written."""
+        """The rows :meth:`embed_term` would write, embedded but not written.
+
+        A term or attribute with a certified match to a reference ontology is
+        embedded with the reference name too, whichever path re-embeds it.
+        """
+        from auto_ontology.semantic.reference_vocabulary import (
+            with_reference_vocabulary,
+        )
+
+        term, attrs = with_reference_vocabulary(term, attrs)
         rows = _build_rows(self.database_name, term, attrs)
         if not rows:
             return []
@@ -140,11 +149,13 @@ def embed_all_semantic_nodes(
     from collections import defaultdict
 
     from auto_ontology.dal.terms import fetch_all_terms_and_attributes
+    from auto_ontology.semantic.reference_vocabulary import add_reference_vocabulary
 
     terms, attrs = fetch_all_terms_and_attributes()
     if not terms and not attrs:
         logger.info("embed_all_semantic_nodes: nothing to embed")
         return 0
+    terms, attrs = add_reference_vocabulary(terms, attrs)
 
     attrs_by_term: dict[str, list[dict]] = defaultdict(list)
     for attr in attrs:
@@ -166,6 +177,7 @@ def embed_all_semantic_nodes(
                     "synonyms": term.get("synonyms") or [],
                     "id": term.get("id"),
                     "schema_names": term.get("schema_names") or [],
+                    "reference_terms": term.get("reference_terms") or [],
                 },
                 attrs_by_term.get(term_name, []),
             )
@@ -216,16 +228,82 @@ def _format_sample_values(raw: Any, data_type: str | None = None) -> str:
     return f" {SAMPLE_VALUES_MARKER} " + ", ".join(values) + "."
 
 
+def _with_suffix(text: str, suffix: str) -> str:
+    """*text*, then *suffix* as a sentence of its own; *text* itself when no suffix.
+
+    A description need not end in a full stop, so one is added before the
+    suffix when it does not; without a suffix nothing is touched.
+    """
+    if not suffix:
+        return text
+    if text and text[-1] not in ".!?":
+        text += "."
+    return text + suffix
+
+
+def _listed(label: str, items: list[str]) -> str:
+    """`` Label: a; b.``, with the label made plural for more than one item."""
+    unique = list(dict.fromkeys(items))
+    if not unique:
+        return ""
+    plural = "s" if len(unique) > 1 else ""
+    return f" {label}{plural}: {'; '.join(unique)}."
+
+
+def reference_terms_suffix(reference_terms: list[dict[str, Any]] | None) -> str:
+    """What a term's certified reference terms add to its embedded text.
+
+    `` Reference term: Legal Entity (Counterparty).`` Empty when there are
+    none, so a term with no certified match embeds exactly as it always has.
+    """
+    return _listed(
+        "Reference term",
+        [
+            f"{ref['name']} ({', '.join(ref['synonyms'])})"
+            if ref.get("synonyms")
+            else ref["name"]
+            for ref in reference_terms or []
+        ],
+    )
+
+
+def reference_attributes_suffix(
+    reference_attributes: list[dict[str, Any]] | None,
+) -> str:
+    """What an attribute's certified reference attributes add to its embedded text.
+
+    `` Reference attribute: Legal Name of Legal Entity.`` Empty when there are
+    none.
+    """
+    return _listed(
+        "Reference attribute",
+        [
+            f"{ref['name']} of {ref['reference_term_name']}"
+            for ref in reference_attributes or []
+        ],
+    )
+
+
 def _build_rows(
     database_name: str,
     term: dict[str, Any],
     attrs: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """The rows to embed for one term and its attributes.
+
+    An optional ``reference_terms`` on *term*, and ``reference_attributes`` on
+    an attribute, are the certified reference names
+    (``auto_ontology.semantic.reference_vocabulary``). They are appended to the
+    end of the text and nowhere else, so without them the text is unchanged.
+    """
     rows: list[dict[str, Any]] = []
 
     term_name = term.get("name")
     if term_name:
-        text = f"Term: {term_name}. {term.get('description') or ''}".strip()
+        text = _with_suffix(
+            f"Term: {term_name}. {term.get('description') or ''}".strip(),
+            reference_terms_suffix(term.get("reference_terms")),
+        )
         path = f"semantic:term:{term_name}"
         fields: dict[str, Any] = {
             "label": "Term",
@@ -261,12 +339,15 @@ def _build_rows(
         # The column's description, never the attribute's: the attribute's is
         # written after FK resolution from its links, and editing it must not
         # move the vector.
-        text = (
-            f"ColumnAttribute: {attr_name} of Term {owner}{synonym_suffix}"
-            f"{family_suffix}. "
-            f"{a.get('column_description') or ''}"
-            f"{sample_block}"
-        ).strip()
+        text = _with_suffix(
+            (
+                f"ColumnAttribute: {attr_name} of Term {owner}{synonym_suffix}"
+                f"{family_suffix}. "
+                f"{a.get('column_description') or ''}"
+                f"{sample_block}"
+            ).strip(),
+            reference_attributes_suffix(a.get("reference_attributes")),
+        )
         path = (
             f"semantic:attr:{a['id']}"
             if a.get("id")

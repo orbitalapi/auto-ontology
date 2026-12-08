@@ -33,12 +33,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "ApiModel",
+    "AttributeReferenceMatch",
     "ColumnAttribute",
     "ColumnRef",
     "ColumnSummary",
     "CustomAnalysis",
     "DataExplorationGraph",
     "DataGraphNode",
+    "DatabaseReferenceCoverage",
     "DatabaseSummary",
     "EntityCoverageCandidate",
     "EntityCoverageResult",
@@ -50,9 +52,21 @@ __all__ = [
     "GlobalSearchItem",
     "GraphLink",
     "IdRef",
+    "MatchedAttribute",
+    "MatchedAttributeColumn",
+    "MatchedTerm",
+    "MatchedTermTable",
     "NodeUpdateResult",
     "PqlAnalysis",
     "PublicConnection",
+    "ReferenceAttribute",
+    "ReferenceCoverage",
+    "ReferenceMatchRun",
+    "ReferenceMatchRunSummary",
+    "ReferenceOntology",
+    "ReferenceTerm",
+    "ReferenceTermCoverage",
+    "ReferenceVectorRebuild",
     "Rule",
     "RuleFilters",
     "SchemaSummary",
@@ -77,6 +91,7 @@ __all__ = [
     "TermExplorationDetails",
     "TermExplorationTable",
     "TermListItem",
+    "TermReferenceMatch",
     "TermSummary",
     "TermTable",
     "Group",
@@ -1178,3 +1193,219 @@ class EntityCoverageResult(ApiModel):
     coverage: float
     candidates: list[EntityCoverageCandidate] = Field(default_factory=list)
     uncovered_entities: list[str] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Reference ontologies and matches
+# ---------------------------------------------------------------------------
+
+
+class ReferenceOntology(ApiModel):
+    """An imported reference ontology: a named, versioned vocabulary.
+
+    ``revision`` goes up whenever an import changes the ontology or its
+    vectors are rebuilt. ``term_count`` is how many terms it holds.
+    """
+
+    id: str
+    name: str
+    version: str | None = None
+    description: str | None = None
+    revision: int
+    term_count: int
+
+
+class ReferenceAttribute(ApiModel):
+    """A property of a reference term. It belongs to no column.
+
+    ``imported_id`` is the id the ontology's document gave it, which stays the
+    same between versions; ``id`` is this store's own.
+    """
+
+    id: str
+    imported_id: str
+    reference_term_id: str
+    name: str
+    description: str | None = None
+    datatype: str | None = None
+
+
+class ReferenceTerm(ApiModel):
+    """A business concept in a reference ontology, with its attributes.
+
+    It belongs to no table. ``imported_id`` is as on :class:`ReferenceAttribute`.
+    """
+
+    id: str
+    imported_id: str
+    name: str
+    description: str | None = None
+    synonyms: list[str] = Field(default_factory=list)
+    attributes: list[ReferenceAttribute] = Field(default_factory=list)
+
+
+class ReferenceTermCoverage(ApiModel):
+    """How many discovered terms are matched to one reference term, by status."""
+
+    reference_term_id: str
+    imported_id: str
+    name: str
+    certified: int
+    suggested: int
+    rejected: int
+
+
+class DatabaseReferenceCoverage(ApiModel):
+    """How much of one database is matched to a reference ontology.
+
+    ``terms`` is the database's discovered terms. Each is ``certified`` when
+    it has a certified match in the ontology, ``suggested`` when it has only a
+    suggestion, and ``unmatched`` otherwise, a rejection included.
+    """
+
+    database_name: str
+    terms: int
+    certified: int
+    suggested: int
+    unmatched: int
+
+
+class ReferenceCoverage(ApiModel):
+    """Coverage of one reference ontology; ``database`` only when one was named."""
+
+    ontology_id: str
+    terms: list[ReferenceTermCoverage] = Field(default_factory=list)
+    database: DatabaseReferenceCoverage | None = None
+
+
+class TermReferenceMatch(ApiModel):
+    """A discovered term's match to a reference term.
+
+    ``status`` is ``suggested`` (the match step proposed it), ``certified`` (a
+    person confirmed or set it) or ``rejected`` (a person said no).
+    ``created_by`` and ``modified_by`` are user ids, null for the match step
+    or an import with no caller named.
+    """
+
+    term_id: str
+    reference_term_id: str
+    reference_term_imported_id: str
+    reference_term_name: str
+    reference_term_description: str | None = None
+    reference_ontology_id: str
+    reference_ontology_name: str
+    reference_ontology_version: str | None = None
+    status: str
+    created: datetime | None = None
+    created_by: str | None = None
+    modified: datetime | None = None
+    modified_by: str | None = None
+
+
+class AttributeReferenceMatch(ApiModel):
+    """A discovered attribute's match to a reference attribute.
+
+    Names the reference term the reference attribute belongs to. ``status``
+    and the audit fields are as on :class:`TermReferenceMatch`.
+    """
+
+    attribute_id: str
+    reference_attribute_id: str
+    reference_attribute_imported_id: str
+    reference_attribute_name: str
+    reference_attribute_description: str | None = None
+    reference_term_id: str
+    reference_term_name: str
+    reference_ontology_id: str
+    reference_ontology_name: str
+    reference_ontology_version: str | None = None
+    status: str
+    created: datetime | None = None
+    created_by: str | None = None
+    modified: datetime | None = None
+    modified_by: str | None = None
+
+
+class MatchedTermTable(ApiModel):
+    """A table a matched term represents, with where it lives."""
+
+    table_id: str
+    table_name: str | None = None
+    schema_name: str | None = None
+    database_id: str | None = None
+    database_name: str | None = None
+
+
+class MatchedTerm(ApiModel):
+    """A discovered term matched to a reference term, with its tables."""
+
+    term_id: str
+    term_name: str | None = None
+    term_description: str | None = None
+    status: str
+    database_names: list[str] = Field(default_factory=list)
+    tables: list[MatchedTermTable] = Field(default_factory=list)
+
+
+class MatchedAttributeColumn(ApiModel):
+    """A column holding a matched attribute, with where it lives."""
+
+    column_id: str
+    column_name: str | None = None
+    table_id: str | None = None
+    table_name: str | None = None
+    schema_name: str | None = None
+    database_id: str | None = None
+    database_name: str | None = None
+
+
+class MatchedAttribute(ApiModel):
+    """A discovered attribute matched to a reference attribute, with its columns.
+
+    ``term_id`` and ``term_name`` are the term the attribute belongs to, null
+    when it belongs to none.
+    """
+
+    attribute_id: str
+    attribute_name: str | None = None
+    term_id: str | None = None
+    term_name: str | None = None
+    status: str
+    columns: list[MatchedAttributeColumn] = Field(default_factory=list)
+
+
+class ReferenceVectorRebuild(ApiModel):
+    """How many vectors a rebuild of one reference ontology wrote."""
+
+    ontology_id: str
+    written: int
+
+
+class ReferenceMatchRunSummary(ApiModel):
+    """What one run of the match step did.
+
+    ``checked`` counts the terms checked over every ontology; ``failed`` the
+    terms whose check failed and will be tried again on the next run.
+    """
+
+    checked: int
+    suggested_terms: int
+    suggested_attributes: int
+    failed: int
+
+
+class ReferenceMatchRun(ApiModel):
+    """The latest on-demand run of the match step.
+
+    ``running`` is true until it ends. ``summary`` is set when it ended well,
+    ``error`` when it failed. Every field is empty before the first run since
+    the server started.
+    """
+
+    running: bool
+    database_name: str | None = None
+    force: bool = False
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    summary: ReferenceMatchRunSummary | None = None
+    error: str | None = None

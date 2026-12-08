@@ -68,3 +68,106 @@ def test_an_undocumented_column_embeds_its_name_and_samples() -> None:
     assert _attr_text(sample_values='["a"]') == (
         "ColumnAttribute: Total of Term Order.  Sample values: a."
     )
+
+
+# ---------------------------------------------------------------------------
+# Reference vocabulary
+# ---------------------------------------------------------------------------
+#
+# A term or attribute with a certified match to a reference ontology is also
+# embedded with the reference name, so a question in the reference vocabulary
+# finds it. Without one, the text must stay exactly what it was: retrieval is
+# benchmarked, and a deployment with no reference ontology must see no change.
+
+_CLIENT = {
+    "id": "t1",
+    "name": "Client",
+    "description": "A business that buys from us.",
+    "synonyms": ["Customer"],
+}
+_CLIENT_NAME = {
+    "id": "a1",
+    "name": "Client Name",
+    "term_name": "Client",
+    "source_column": "name",
+    "column_description": "The registered name.",
+    "sample_values": '["Acme Ltd"]',
+}
+
+
+def test_an_unmatched_term_and_attribute_embed_exactly_as_before() -> None:
+    """Pinned text, and the same rows whether the reference keys are absent or empty."""
+    rows = _build_rows("crm", _CLIENT, [_CLIENT_NAME])
+
+    assert [row["text"] for row in rows] == [
+        "Term: Client. A business that buys from us.",
+        "ColumnAttribute: Client Name of Term Client (Customer). "
+        "The registered name. Sample values: Acme Ltd.",
+    ]
+    assert (
+        _build_rows(
+            "crm",
+            {**_CLIENT, "reference_terms": []},
+            [{**_CLIENT_NAME, "reference_attributes": []}],
+        )
+        == rows
+    )
+
+
+def test_a_certified_reference_term_is_added_to_the_terms_text() -> None:
+    term = {
+        **_CLIENT,
+        "reference_terms": [
+            {"name": "Legal Entity", "synonyms": ["Counterparty"], "ontology": "acme"}
+        ],
+    }
+
+    (row,) = _build_rows("crm", term, [])
+
+    assert row["text"] == (
+        "Term: Client. A business that buys from us. "
+        "Reference term: Legal Entity (Counterparty)."
+    )
+    # Only the text moves: what the row says about itself is unchanged.
+    (plain,) = _build_rows("crm", _CLIENT, [])
+    assert row["metadata"] == plain["metadata"]
+    assert row["path"] == plain["path"]
+
+
+def test_several_reference_terms_are_listed_once_each() -> None:
+    term = {
+        "id": "t1",
+        "name": "Client",
+        "reference_terms": [
+            {"name": "Legal Entity", "synonyms": [], "ontology": "acme"},
+            {"name": "Party", "synonyms": ["Counterparty"], "ontology": "fibo"},
+            {"name": "Legal Entity", "synonyms": [], "ontology": "other"},
+        ],
+    }
+
+    (row,) = _build_rows("crm", term, [])
+
+    assert row["text"] == (
+        "Term: Client. Reference terms: Legal Entity; Party (Counterparty)."
+    )
+
+
+def test_a_certified_reference_attribute_is_added_to_the_attributes_text() -> None:
+    attribute = {
+        **_CLIENT_NAME,
+        "reference_attributes": [
+            {
+                "name": "Legal Name",
+                "reference_term_name": "Legal Entity",
+                "ontology": "acme",
+            }
+        ],
+    }
+
+    (row,) = _build_rows("crm", {"synonyms": ["Customer"]}, [attribute])
+
+    assert row["text"] == (
+        "ColumnAttribute: Client Name of Term Client (Customer). "
+        "The registered name. Sample values: Acme Ltd. "
+        "Reference attribute: Legal Name of Legal Entity."
+    )

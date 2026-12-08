@@ -96,3 +96,94 @@ def test_fallback_report_limits_the_names_on_one_log_line(
     assert "Term 19" in caplog.text
     assert "and 5 more" in caplog.text
     assert "Term 20" not in caplog.text
+
+
+def _stages(events: list[str]) -> list:
+    """Every stage of a compilation replaced, each noting its turn in *events*."""
+
+    def stage(name: str, result: object = 0):
+        def run(*_args: object, **_kwargs: object) -> object:
+            events.append(name)
+            return result
+
+        return run
+
+    return [
+        patch.object(semantic_compile, "load_domain_summary", return_value=MagicMock()),
+        patch.object(
+            semantic_compile, "build_semantic_embedder", return_value=MagicMock()
+        ),
+        patch.object(
+            semantic_compile, "compile_semantic_layer", side_effect=stage("tables", 2)
+        ),
+        patch.object(semantic_compile, "is_cancelled", return_value=False),
+        patch.object(
+            semantic_compile, "resolve_term_families", side_effect=stage("families")
+        ),
+        patch.object(
+            semantic_compile, "resolve_semantic_fks", side_effect=stage("fks")
+        ),
+        patch.object(
+            semantic_compile,
+            "attach_unmatched_fk_columns",
+            side_effect=stage("unmatched"),
+        ),
+        patch(
+            "auto_ontology.semantic.sql_attribute_suggester.suggest_sql_attributes",
+            side_effect=stage("sql attributes"),
+        ),
+        patch.object(
+            semantic_compile,
+            "build_bridge_tables_sql_attributes",
+            side_effect=stage("bridges"),
+        ),
+        patch.object(
+            semantic_compile,
+            "describe_column_attributes",
+            side_effect=stage("descriptions"),
+        ),
+        patch.object(
+            semantic_compile, "fetch_fallback_term_names_for_database", return_value=[]
+        ),
+    ]
+
+
+def test_reference_matching_is_the_last_stage_of_a_compilation() -> None:
+    from contextlib import ExitStack
+
+    events: list[str] = []
+    match = MagicMock(side_effect=lambda *_args, **_kwargs: events.append("match"))
+    with ExitStack() as stack:
+        for stage in _stages(events):
+            stack.enter_context(stage)
+        stack.enter_context(
+            patch.object(semantic_compile, "match_reference_ontologies", match)
+        )
+        assert semantic_compile._run_semantic_compilation("dbx") == 2
+
+    assert events[-2:] == ["descriptions", "match"]
+    match.assert_called_once_with("dbx")
+
+
+def test_a_failed_reference_match_does_not_fail_the_compilation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        for stage in _stages([]):
+            stack.enter_context(stage)
+        stack.enter_context(
+            patch.object(
+                semantic_compile,
+                "match_reference_ontologies",
+                side_effect=RuntimeError("model down"),
+            )
+        )
+        stack.enter_context(
+            caplog.at_level("INFO", logger="auto_ontology.semantic.compile")
+        )
+        assert semantic_compile._run_semantic_compilation("dbx") == 2
+
+    assert "Reference ontology matching failed" in caplog.text
+    assert "Semantic calculation finished successfully" in caplog.text

@@ -47,6 +47,9 @@ from auto_ontology.server.model_interchange.router import (  # noqa: E402
     router as model_interchange_router,
 )
 from auto_ontology.server.search.router import router as search_router  # noqa: E402
+from auto_ontology.server.reference_ontologies.router import (  # noqa: E402
+    router as reference_ontologies_router,
+)
 
 
 @asynccontextmanager
@@ -112,6 +115,9 @@ def create_app() -> FastAPI:
         model_interchange_router, prefix="/api", tags=["model-interchange"]
     )
     app.include_router(search_router, prefix="/api", tags=["search"])
+    app.include_router(
+        reference_ontologies_router, prefix="/api", tags=["reference-ontologies"]
+    )
 
     return app
 

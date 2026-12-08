@@ -437,3 +437,69 @@ def test_resetting_a_database_that_does_not_exist_is_harmless(world) -> None:
     r.delete_all_data(f"{shop.prefix}-no-such-database")
 
     assert _exists(s.catalog_database, shop.id)
+
+
+# --------------------------------------------------------------------------
+# Reference ontologies
+# --------------------------------------------------------------------------
+
+
+def _reference_ontology(prefix: str) -> tuple[str, str, str]:
+    """An ontology with one term and one attribute, none tied to any table."""
+    ontology = _add(s.reference_ontology, name=f"{prefix}-acme", version="1")
+    term = _add(
+        s.reference_term,
+        reference_ontology_id=ontology,
+        name="Customer",
+        imported_id="acme.Customer",
+    )
+    attribute = _add(
+        s.reference_attribute,
+        reference_term_id=term,
+        name="Name",
+        imported_id="acme.Name",
+    )
+    return ontology, term, attribute
+
+
+@pytest.fixture
+def ontology(world):
+    prefix, _ = world
+    rows = _reference_ontology(prefix)
+    yield rows
+    store().query_write(
+        s.reference_ontology.delete().where(
+            s.reference_ontology.c.name.like(f"{prefix}%")
+        )
+    )
+
+
+def test_a_scoped_reset_leaves_reference_ontologies_alone(world, ontology) -> None:
+    """A reference ontology belongs to no database, so no database's reset reaches it."""
+    _, make = world
+    shop = make("shop")
+    shop.term("Customer")
+
+    r.delete_all_data(shop.name)
+
+    for table, row_id in zip(
+        (s.reference_ontology, s.reference_term, s.reference_attribute), ontology
+    ):
+        assert _exists(table, row_id)
+
+
+def test_an_unscoped_reset_leaves_reference_ontologies_alone(world, ontology) -> None:
+    """A full reset clears what was compiled or ingested, not what was imported.
+
+    A reference ontology is an input, like a tag or a rule: nothing would
+    rebuild it after a reset, and it is not part of any database's model.
+    """
+    _, make = world
+    make("shop")
+
+    with _rolled_back():
+        r.delete_all_data(None)
+        for table, row_id in zip(
+            (s.reference_ontology, s.reference_term, s.reference_attribute), ontology
+        ):
+            assert _exists(table, row_id)

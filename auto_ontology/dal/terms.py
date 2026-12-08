@@ -154,6 +154,19 @@ def _semantic_terms(
     return conditions
 
 
+def visible_term_conditions(
+    zone_ids: list[str] | None = None,
+    data_ids_by_zone: dict[str, set[str]] | None = None,
+) -> list[Any]:
+    """Conditions on ``term`` that keep exactly the terms :func:`fetch_all_terms` shows.
+
+    For reads in other modules that list terms, so they apply the same rule
+    and the same zone boundary rather than a copy of it: a semantic term with
+    a table, none of whose tables is outside *zone_ids*. ``None`` is unscoped.
+    """
+    return _semantic_terms(zone_ids, data_ids_by_zone=data_ids_by_zone)
+
+
 def _certification(table_ids: list[str] | None):
     """A Term's aggregate certification: ``certified``, ``partial`` or ``pending``.
 

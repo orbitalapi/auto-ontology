@@ -24,6 +24,7 @@ from auto_ontology.server.models import (
     ApiModel as _Payload,  # extra="allow" base — see the module docstring
 )
 from auto_ontology.server.models import (
+    AttributeReferenceMatch,
     ColumnAttribute,
     ColumnAttributeExplorationDetails,
     ColumnExplorationDetails,
@@ -36,8 +37,15 @@ from auto_ontology.server.models import (
     ExplorationLinkPath,
     ExplorationRelatedNodes,
     IdRef,
+    MatchedAttribute,
+    MatchedTerm,
     PqlAnalysis,
     PublicConnection,
+    ReferenceCoverage,
+    ReferenceMatchRun,
+    ReferenceOntology,
+    ReferenceTerm,
+    ReferenceVectorRebuild,
     Rule,
     SchemaSummary,
     SemanticExplorationGraph,
@@ -60,6 +68,7 @@ from auto_ontology.server.models import (
     TermDetail,
     TermExplorationDetails,
     TermListItem,
+    TermReferenceMatch,
     Zone,
     ZoneChip,
 )
@@ -69,6 +78,7 @@ T = TypeVar("T")
 JsonObject = dict[str, Any]
 
 __all__ = [
+    "AttributeReferenceMatchListResponse",
     "ChatCancelResponse",
     "ColumnAttributeExplorationDetailsResponse",
     "ColumnAttributePageResponse",
@@ -96,11 +106,19 @@ __all__ = [
     "IdResponse",
     "JsonObject",
     "ListResponse",
+    "MatchedAttributeListResponse",
+    "MatchedTermListResponse",
     "ModelImportResponse",
     "ObjectPageResponse",
     "PagedListResponse",
     "PqlAnalysisPageResponse",
     "PqlAnalysisResponse",
+    "ReferenceCoverageResponse",
+    "ReferenceMatchRunResponse",
+    "ReferenceOntologyListResponse",
+    "ReferenceOntologyResponse",
+    "ReferenceTermPageResponse",
+    "ReferenceVectorRebuildResponse",
     "RulePageResponse",
     "RuleResponse",
     "SchemasPayload",
@@ -127,6 +145,7 @@ __all__ = [
     "TagResponse",
     "TermDetailResponse",
     "TermExplorationDetailsResponse",
+    "TermReferenceMatchListResponse",
     "TermResponse",
     "TermsPageResponse",
     "ZoneListResponse",
@@ -363,3 +382,17 @@ SsoFederationResponse = DataResponse[SsoFederationState]
 
 # Metadata
 EntityCoverageResponse = DataResponse[EntityCoverageResult]
+
+# Reference ontologies and matches
+ReferenceOntologyResponse = DataResponse[ReferenceOntology]
+ReferenceOntologyListResponse = ListResponse[ReferenceOntology]
+ReferenceTermPageResponse = PagedListResponse[ReferenceTerm]
+ReferenceCoverageResponse = DataResponse[ReferenceCoverage]
+ReferenceVectorRebuildResponse = DataResponse[ReferenceVectorRebuild]
+# The match writes answer with the term's or attribute's matches after the
+# change, which is what the page redraws from.
+TermReferenceMatchListResponse = ListResponse[TermReferenceMatch]
+AttributeReferenceMatchListResponse = ListResponse[AttributeReferenceMatch]
+MatchedTermListResponse = ListResponse[MatchedTerm]
+MatchedAttributeListResponse = ListResponse[MatchedAttribute]
+ReferenceMatchRunResponse = DataResponse[ReferenceMatchRun]

@@ -521,6 +521,83 @@ def test_export_ossie_documents_zips_the_model_its_ontology_and_mapping(
     assert references["semantic_model_ref"]["iri"] == f"./{semantic_model}"
 
 
+def _matched_export_rows() -> dict:
+    """The export rows with a matched term and a matched attribute."""
+    rows = _export_rows()
+    term = rows["terms"][0]
+    term["matches"] = [
+        {
+            "ontology": "acme-core",
+            "version": "2.1.0",
+            "id": "acme.Order",
+            "status": "certified",
+        }
+    ]
+    term["columns_attributes"][0]["matches"] = [
+        {
+            "ontology": "acme-core",
+            "version": "2.1.0",
+            "id": "acme.OrderNumber",
+            "status": "rejected",
+        }
+    ]
+    return rows
+
+
+def test_assemble_export_document_carries_matches() -> None:
+    document = assemble_export_document(
+        _matched_export_rows(),
+        dialect_by_db_name={"retail": "sqlite"},
+        sql_column_resolver=lambda _sql, _db: [],
+    )
+
+    term = document.semantic_layer.terms[0]
+    assert [(m.ontology, m.id, m.status) for m in term.matches] == [
+        ("acme-core", "acme.Order", "certified")
+    ]
+    assert [
+        (m.ontology, m.version, m.id, m.status)
+        for m in term.columns_attributes[0].matches
+    ] == [("acme-core", "2.1.0", "acme.OrderNumber", "rejected")]
+
+
+@patch(
+    "auto_ontology.server.model_interchange.service.dal.make_cached_sql_column_resolver",
+    return_value=lambda *args, **kwargs: [],
+)
+@patch("auto_ontology.server.model_interchange.service.dal.fetch_export_rows")
+@patch("auto_ontology.server.model_interchange.service.dal.validate_database_ids")
+def test_the_ossie_export_leaves_matches_out(
+    _mock_validate: MagicMock,
+    mock_fetch: MagicMock,
+    _mock_resolver: MagicMock,
+) -> None:
+    """Ossie has no place for matches, so none reach any of its documents.
+
+    The converter keeps a copy of the native document inside its output, so
+    leaving them in would carry them there unannounced.
+    """
+    mock_fetch.return_value = _matched_export_rows()
+    request = ExportRequest(databases=[], format=ModelFormat.OSSIE)
+    zipped = ExportRequest(
+        databases=[], format=ModelFormat.OSSIE, include_ontology=True
+    )
+
+    single = service.export_model(request)
+    with zipfile.ZipFile(io.BytesIO(service.export_ossie_documents(zipped))) as zf:
+        files = [zf.read(name).decode("utf-8") for name in zf.namelist()]
+
+    assert [dataset["name"] for dataset in yaml.safe_load(single)["datasets"]] == [
+        "order"
+    ]
+    for text in (single, *files):
+        assert "matches" not in text
+        assert "acme" not in text
+    # The native export still carries them.
+    native = service.export_model(ExportRequest(databases=[]))
+    assert "acme.OrderNumber" in native
+
+
 def test_include_ontology_requires_the_ossie_format() -> None:
     with pytest.raises(ValidationError, match="only to the ossie format"):
         ExportRequest(databases=[], include_ontology=True)
@@ -740,6 +817,14 @@ def test_detect_model_format_tells_the_vocabularies_apart() -> None:
     flat_ossie = {"version": "0.2.0", "name": "retail", "datasets": []}
     assert service.detect_model_format(flat_ossie) is ModelFormat.OSSIE
     assert service.detect_model_format({"semantic_model": []}) is ModelFormat.OSSIE
+
+
+def test_a_document_holding_only_a_reference_ontology_is_native() -> None:
+    """Read as Ossie, it would fail in the converter with a misleading error."""
+    assert (
+        service.detect_model_format({"reference_ontology": {"name": "acme"}})
+        is ModelFormat.AUTO_ONTOLOGY
+    )
 
 
 @pytest.mark.parametrize(

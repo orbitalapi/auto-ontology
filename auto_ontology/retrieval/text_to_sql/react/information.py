@@ -10,6 +10,10 @@ data itself — what a term means, which tables there are — needs the opposite
 the term with its description, synonyms, attributes and definitions, or the
 whole list of tables or terms, which a search capped at a few tables cannot
 give. Same searches, same database scope, a different rendering.
+
+A term or attribute a person certified as meaning a term or attribute of a
+reference ontology names it on a line of its own, with the ontology. Nothing
+is added for one with no certified match.
 """
 
 from __future__ import annotations
@@ -25,6 +29,10 @@ from auto_ontology.dal.datasources import (
     fetch_tables_by_ids,
     fetch_tables_for_schema,
 )
+from auto_ontology.dal.reference_matches import (
+    fetch_certified_attribute_references,
+    fetch_certified_term_references,
+)
 from auto_ontology.dal.sql_attributes import fetch_sql_attributes_by_term_id
 from auto_ontology.dal.terms import (
     fetch_all_terms,
@@ -39,6 +47,7 @@ from auto_ontology.retrieval.text_to_sql.react.catalog import (
     _merge_hits,
     _name_hits,
     _uncovered_physical_hits,
+    reference_line,
     resolve_kinds,
 )
 from auto_ontology.semantic.constants import LABEL_COLUMN_ATTRIBUTE, LABEL_TERM
@@ -115,16 +124,30 @@ def _database_terms(ctx: ToolContext) -> dict[str, dict[str, Any]]:
     return {tid: t for tid, t in terms.items() if tid in in_database}
 
 
-def _term_line(term: dict[str, Any]) -> str:
+def _with_reference(
+    line: str, indent: str, kind: str, references: list[dict[str, Any]] | None
+) -> str:
+    """*line*, then on a line of its own the reference it is certified to, if any."""
+    reference = reference_line(indent, kind, references)
+    return f"{line}\n{reference}" if reference else line
+
+
+def _term_line(
+    term: dict[str, Any], references: list[dict[str, Any]] | None = None
+) -> str:
     line = f"TERM {term.get('name') or ''}"
     if term.get("description"):
         line += f" — {_clip(term['description'], _DESCRIPTION_CHARS)}"
     if synonyms := [s for s in term.get("synonyms") or [] if s]:
         line += f" (also: {', '.join(synonyms)})"
-    return line
+    return _with_reference(line, "  ", "term", references)
 
 
-def _term_block(ctx: ToolContext, term: dict[str, Any]) -> str:
+def _term_block(
+    ctx: ToolContext,
+    term: dict[str, Any],
+    references: list[dict[str, Any]] | None = None,
+) -> str:
     """One term with the tables that store it, its attributes and definitions."""
     term_id = str(term["id"])
     table_ids = [
@@ -137,7 +160,7 @@ def _term_block(ctx: ToolContext, term: dict[str, Any]) -> str:
         str(t["id"]): f"{t['schema_name']}.{t['name']}"
         for t in fetch_tables_by_ids(list(dict.fromkeys(table_ids)))
     }
-    lines = [_term_line(term)]
+    lines = [_term_line(term, references)]
     if tables:
         lines.append("  Stored in: " + ", ".join(sorted(tables.values())))
     attributes = [
@@ -147,13 +170,27 @@ def _term_block(ctx: ToolContext, term: dict[str, Any]) -> str:
     ]
     if attributes:
         lines.append("  Attributes:")
+    attribute_references = (
+        fetch_certified_attribute_references(
+            [str(a["id"]) for a in attributes if a.get("id")]
+        )
+        if attributes
+        else {}
+    )
     for a in attributes:
         column = a.get("primary_column") or {}
         where = tables.get(str(a.get("table_id")), column.get("table_name") or "")
         text = f"    {a.get('name')} ({where}.{column.get('column_name') or a.get('source_column')})"
         if a.get("description"):
             text += f" — {_clip(a['description'], _DESCRIPTION_CHARS)}"
-        lines.append(text)
+        lines.append(
+            _with_reference(
+                text,
+                "      ",
+                "attribute",
+                attribute_references.get(str(a.get("id"))),
+            )
+        )
     definitions = fetch_sql_attributes_by_term_id(term_id)
     if definitions:
         lines.append("  Definitions:")
@@ -167,7 +204,9 @@ def _term_block(ctx: ToolContext, term: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _attribute_line(context: dict[str, Any]) -> str:
+def _attribute_line(
+    context: dict[str, Any], references: list[dict[str, Any]] | None = None
+) -> str:
     where = ".".join(
         p
         for p in (
@@ -183,7 +222,7 @@ def _attribute_line(context: dict[str, Any]) -> str:
     line += f" — column {where}"
     if context.get("attr_description"):
         line += f": {_clip(context['attr_description'], _DESCRIPTION_CHARS)}"
-    return line
+    return _with_reference(line, "  ", "attribute", references)
 
 
 def _column_line(ctx: ToolContext, hit: dict[str, Any]) -> str | None:
@@ -220,8 +259,11 @@ def _table_line(table: dict[str, Any]) -> str:
 
 def _list_all(ctx: ToolContext, kinds: list[str] | None) -> str:
     if "term" in [k.lower() for k in kinds or []]:
+        terms = _database_terms(ctx)
+        references = fetch_certified_term_references(list(terms)) if terms else {}
         lines = sorted(
-            (_term_line(t) for t in _database_terms(ctx).values()), key=str.casefold
+            (_term_line(t, references.get(term_id)) for term_id, t in terms.items()),
+            key=str.casefold,
         )
         noun = "terms"
     else:
@@ -272,20 +314,37 @@ def information(ctx: ToolContext, query: str, kinds: list[str] | None = None) ->
         if not ctx.database_name or t.get("database_name") == ctx.database_name
     }
 
+    hit_term_ids = [
+        str(h["id"])
+        for h in hits
+        if h.get("label") == LABEL_TERM and str(h["id"]) in terms
+    ]
+    term_references = (
+        fetch_certified_term_references(hit_term_ids) if hit_term_ids else {}
+    )
+    attribute_references = (
+        fetch_certified_attribute_references(list(attributes)) if attributes else {}
+    )
+
     blocks: list[str] = []
     full_terms: set[str] = set()
     for hit in hits:
         hit_id = str(hit["id"])
         label = hit.get("label")
         if label == LABEL_TERM and hit_id in terms:
+            references = term_references.get(hit_id)
             if len(full_terms) < _FULL_TERMS:
                 full_terms.add(str(terms[hit_id].get("name")))
-                blocks.append(_term_block(ctx, terms[hit_id]))
+                blocks.append(_term_block(ctx, terms[hit_id], references))
             else:
-                blocks.append(_term_line(terms[hit_id]))
+                blocks.append(_term_line(terms[hit_id], references))
         elif label == LABEL_COLUMN_ATTRIBUTE and hit_id in attributes:
             if attributes[hit_id].get("term_name") not in full_terms:
-                blocks.append(_attribute_line(attributes[hit_id]))
+                blocks.append(
+                    _attribute_line(
+                        attributes[hit_id], attribute_references.get(hit_id)
+                    )
+                )
         elif label == Labels.TABLE and hit_id in tables:
             blocks.append(_table_line(tables[hit_id]))
         elif label == Labels.COLUMN:

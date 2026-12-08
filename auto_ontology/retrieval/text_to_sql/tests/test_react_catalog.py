@@ -175,6 +175,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
     )
     monkeypatch.setattr(tool, "fetch_term_table_pairs", term_tables)
     monkeypatch.setattr(siblings, "fetch_table_column_names", lambda _db: [])
+    monkeypatch.setattr(tool, "fetch_certified_table_references", lambda _ids: {})
     return seen
 
 
@@ -391,6 +392,42 @@ def test_a_term_brings_back_the_table_it_represents(calls: dict) -> None:
     assert "TABLE crm.customers" in text
     assert "TABLE sales.orders" not in text
     assert "TERM" not in text
+
+
+def test_a_table_whose_term_is_certified_names_the_reference_term(
+    calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[list[str]] = []
+
+    def certified(table_ids: list[str]) -> dict[str, list[dict]]:
+        asked.append(list(table_ids))
+        return {
+            "t-customers": [
+                {
+                    "name": "Legal Entity",
+                    "synonyms": ["Counterparty"],
+                    "ontology": "acme",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(tool, "fetch_certified_table_references", certified)
+
+    text = tool.retrieve(_ctx(), "customers")
+
+    assert asked == [["t-customers"]]
+    assert text.startswith(
+        "TABLE crm.customers\n"
+        "  Reference term: Legal Entity (acme)\n"
+        "  customer_id INT\n"
+    )
+
+
+def test_a_table_with_no_certified_match_reads_as_before(calls: dict) -> None:
+    text = tool.retrieve(_ctx(), "customers")
+
+    assert text.startswith("TABLE crm.customers\n  customer_id INT\n")
+    assert "Reference" not in text
 
 
 def test_tables_in_another_database_are_left_out(

@@ -10,7 +10,7 @@ import io
 import logging
 import zipfile
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import yaml
@@ -23,6 +23,7 @@ from ossie_nvidia_auto_ontology import (
 
 from auto_ontology.connectors import get_connectors
 from auto_ontology.dal import model_interchange as dal
+from auto_ontology.dal import schema as s
 from auto_ontology.dal.connections import list_connections
 from auto_ontology.server.model_interchange.embed import (
     ImportEmbedBuffer,
@@ -154,6 +155,22 @@ def _project_terms_onto_one_table(
     return projected
 
 
+def _without_matches(document: AutoOntologyModelDocument) -> AutoOntologyModelDocument:
+    """A copy of *document* with no reference matches on any term or attribute.
+
+    Ossie has no place for them yet. The converter would not drop them itself:
+    it keeps a copy of the native document inside its output, so they would
+    travel there half-supported. They are left out of an Ossie export until the
+    converter carries them properly.
+    """
+    stripped = document.model_copy(deep=True)
+    for term in stripped.semantic_layer.terms:
+        term.matches = []
+        for attribute in term.columns_attributes:
+            attribute.matches = []
+    return stripped
+
+
 def _dump_yaml(document: AutoOntologyModelDocument) -> str:
     return yaml.safe_dump(
         document.model_dump(mode="python"),
@@ -192,7 +209,7 @@ def _export_document(request: ExportRequest) -> AutoOntologyModelDocument:
 def _ossie_source(document: AutoOntologyModelDocument) -> str:
     """Return the native YAML the Ossie converter reads for *document*."""
     _validate_ossie_metric_names(document)
-    return _dump_yaml(_project_terms_onto_one_table(document))
+    return _dump_yaml(_project_terms_onto_one_table(_without_matches(document)))
 
 
 def export_model(request: ExportRequest) -> str:
@@ -225,13 +242,44 @@ def export_ossie_documents(request: ExportRequest) -> bytes:
     return buffer.getvalue()
 
 
+def writes_shared_vocabulary_or_decisions(
+    document: AutoOntologyModelDocument,
+) -> bool:
+    """Whether *document* writes something beyond one database's own model.
+
+    True when it carries a reference ontology, which every database shares,
+    or a certified or rejected match on any term or attribute, which is a
+    person's decision rather than a suggestion. An import that writes either
+    needs the catalog-wide edit permission even when it does not replace.
+    """
+    if document.reference_ontology is not None:
+        return True
+    decided = {s.MatchStatus.CERTIFIED.value, s.MatchStatus.REJECTED.value}
+    return any(
+        match.status in decided
+        for term in document.semantic_layer.terms
+        for matches in (
+            term.matches,
+            *(attribute.matches for attribute in term.columns_attributes),
+        )
+        for match in matches
+    )
+
+
 def import_model(
     yaml_text: str,
     *,
     replace: bool = True,
     embed: bool = True,
+    user_id: str | None = None,
+    authorize: Callable[[AutoOntologyModelDocument], None] | None = None,
 ) -> dict[str, Any]:
-    """Validate and apply a YAML model document in either supported format."""
+    """Validate and apply a YAML model document in either supported format.
+
+    *authorize*, when given, is called with the parsed document before
+    anything is written, so a caller can refuse it by what it contains; it
+    raises to refuse. *user_id* is recorded on the matches the import writes.
+    """
     payload = yaml.safe_load(yaml_text)
     if not isinstance(payload, dict):
         raise ValueError("YAML document must deserialize to a mapping")
@@ -239,11 +287,14 @@ def import_model(
     if source_format is ModelFormat.OSSIE:
         payload = yaml.safe_load(convert_ossie_to_auto_ontology(yaml_text))
     document = AutoOntologyModelDocument.model_validate(payload)
+    if authorize is not None:
+        authorize(document)
     embed_buffer = ImportEmbedBuffer() if embed else None
     summary = dal.apply_import_model(
         document,
         replace=replace,
         embed_buffer=embed_buffer,
+        user_id=user_id,
     )
     summary["format"] = source_format.value
     if embed and embed_buffer is not None:

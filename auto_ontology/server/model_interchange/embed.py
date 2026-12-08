@@ -19,6 +19,7 @@ from auto_ontology.utils.embedding_rows import (
 
 from auto_ontology.semantic.constants import LABEL_SQL_ATTRIBUTE
 from auto_ontology.semantic.embed import _build_rows
+from auto_ontology.semantic.reference_vectors import write_reference_vectors
 from auto_ontology.utils import get_embed_params
 from auto_ontology.utils.embedding import embed_rows
 from auto_ontology.utils.model_config import resolve
@@ -37,6 +38,14 @@ class ImportEmbedBuffer:
     # Live ids whose semantic rows the import changed: their stored vectors
     # are deleted before the fresh rows are written, since the store appends.
     replaced_semantic_ids: set[str] = field(default_factory=set)
+    # Reference terms created or changed, and the ids of those removed. They
+    # go to a collection of their own, which no other search reads.
+    reference_rows: list[dict[str, Any]] = field(default_factory=list)
+    removed_reference_ids: set[str] = field(default_factory=set)
+    # The reference ontologies those rows and removals belong to. Each one's
+    # revision moves on again once its vectors are written, so the match step
+    # rechecks terms it checked between the import's commit and that write.
+    reference_ontology_ids: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -119,8 +128,14 @@ def build_term_semantic_rows(
     name: str,
     description: str,
     schema_names: list[str] | None = None,
+    reference_terms: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build semantic-layer embed rows for a Term."""
+    """Build semantic-layer embed rows for a Term.
+
+    *reference_terms* are the reference terms it is certified to, as
+    ``fetch_certified_term_references`` returns them; none leaves the text as
+    it always was.
+    """
     return _build_rows(
         database_name,
         {
@@ -128,6 +143,7 @@ def build_term_semantic_rows(
             "description": description,
             "id": live_id,
             "schema_names": schema_names or [],
+            "reference_terms": reference_terms or [],
         },
         [],
     )
@@ -147,8 +163,12 @@ def build_column_attribute_semantic_rows(
     is_unique: bool,
     sample_values: list[Any] | None,
     schema_name: str | None = None,
+    reference_attributes: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build semantic-layer embed rows for a ColumnAttribute."""
+    """Build semantic-layer embed rows for a ColumnAttribute.
+
+    *reference_attributes* as *reference_terms* is for a Term.
+    """
     return _build_rows(
         database_name,
         {},
@@ -165,6 +185,7 @@ def build_column_attribute_semantic_rows(
                 "sample_values": sample_values,
                 "id": live_id,
                 "schema_name": schema_name,
+                "reference_attributes": reference_attributes or [],
             },
         ],
     )
@@ -261,7 +282,11 @@ def _embed_and_ingest_rows(rows: list[dict[str, Any]], vdb: Any) -> int:
 
 
 def flush_import_embeddings(buffer: ImportEmbedBuffer) -> dict[str, Any]:
-    """Embed and ingest accumulated rows into both VDB collections (no reset)."""
+    """Embed and ingest accumulated rows into their VDB collections (no reset).
+
+    Data rows, semantic rows, and reference terms each go to their own
+    collection.
+    """
     if not resolve("EMBED", "API_KEY"):
         logger.warning(
             "EMBED API key not set — skipping VDB flush after model import",
@@ -271,6 +296,7 @@ def flush_import_embeddings(buffer: ImportEmbedBuffer) -> dict[str, Any]:
             "reason": "embed_api_key_missing",
             "data_rows": 0,
             "semantic_rows": 0,
+            "reference_rows": 0,
         }
 
     result: dict[str, Any] = {"skipped": False}
@@ -295,4 +321,9 @@ def flush_import_embeddings(buffer: ImportEmbedBuffer) -> dict[str, Any]:
     else:
         result["semantic_rows"] = 0
 
+    result["reference_rows"] = write_reference_vectors(
+        buffer.reference_rows,
+        buffer.removed_reference_ids,
+        buffer.reference_ontology_ids,
+    )
     return result

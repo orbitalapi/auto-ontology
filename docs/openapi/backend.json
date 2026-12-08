@@ -1,6 +1,144 @@
 {
   "components": {
     "schemas": {
+      "AttributeMatchSet": {
+        "description": "The reference attribute to match a discovered attribute to, by its id here.",
+        "properties": {
+          "reference_attribute_id": {
+            "minLength": 1,
+            "title": "Reference Attribute Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference_attribute_id"
+        ],
+        "title": "AttributeMatchSet",
+        "type": "object"
+      },
+      "AttributeReferenceMatch": {
+        "additionalProperties": true,
+        "description": "A discovered attribute's match to a reference attribute.\n\nNames the reference term the reference attribute belongs to. ``status``\nand the audit fields are as on :class:`TermReferenceMatch`.",
+        "properties": {
+          "attribute_id": {
+            "title": "Attribute Id",
+            "type": "string"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "modified_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified By"
+          },
+          "reference_attribute_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Attribute Description"
+          },
+          "reference_attribute_id": {
+            "title": "Reference Attribute Id",
+            "type": "string"
+          },
+          "reference_attribute_imported_id": {
+            "title": "Reference Attribute Imported Id",
+            "type": "string"
+          },
+          "reference_attribute_name": {
+            "title": "Reference Attribute Name",
+            "type": "string"
+          },
+          "reference_ontology_id": {
+            "title": "Reference Ontology Id",
+            "type": "string"
+          },
+          "reference_ontology_name": {
+            "title": "Reference Ontology Name",
+            "type": "string"
+          },
+          "reference_ontology_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Ontology Version"
+          },
+          "reference_term_id": {
+            "title": "Reference Term Id",
+            "type": "string"
+          },
+          "reference_term_name": {
+            "title": "Reference Term Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attribute_id",
+          "reference_attribute_id",
+          "reference_attribute_imported_id",
+          "reference_attribute_name",
+          "reference_term_id",
+          "reference_term_name",
+          "reference_ontology_id",
+          "reference_ontology_name",
+          "status"
+        ],
+        "title": "AttributeReferenceMatch",
+        "type": "object"
+      },
       "Body_import_model_api_model_import_post": {
         "properties": {
           "file": {
@@ -1353,6 +1491,58 @@
         "title": "DataResponse[PublicConnection]",
         "type": "object"
       },
+      "DataResponse_ReferenceCoverage_": {
+        "additionalProperties": true,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReferenceCoverage"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[ReferenceCoverage]",
+        "type": "object"
+      },
+      "DataResponse_ReferenceMatchRun_": {
+        "additionalProperties": true,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReferenceMatchRun"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[ReferenceMatchRun]",
+        "type": "object"
+      },
+      "DataResponse_ReferenceOntology_": {
+        "additionalProperties": true,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReferenceOntology"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[ReferenceOntology]",
+        "type": "object"
+      },
+      "DataResponse_ReferenceVectorRebuild_": {
+        "additionalProperties": true,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReferenceVectorRebuild"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[ReferenceVectorRebuild]",
+        "type": "object"
+      },
       "DataResponse_Rule_": {
         "additionalProperties": true,
         "properties": {
@@ -1570,6 +1760,41 @@
           "data"
         ],
         "title": "DataResponse[dict[str, list[ZoneChip]]]",
+        "type": "object"
+      },
+      "DatabaseReferenceCoverage": {
+        "additionalProperties": true,
+        "description": "How much of one database is matched to a reference ontology.\n\n``terms`` is the database's discovered terms. Each is ``certified`` when\nit has a certified match in the ontology, ``suggested`` when it has only a\nsuggestion, and ``unmatched`` otherwise, a rejection included.",
+        "properties": {
+          "certified": {
+            "title": "Certified",
+            "type": "integer"
+          },
+          "database_name": {
+            "title": "Database Name",
+            "type": "string"
+          },
+          "suggested": {
+            "title": "Suggested",
+            "type": "integer"
+          },
+          "terms": {
+            "title": "Terms",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "database_name",
+          "terms",
+          "certified",
+          "suggested",
+          "unmatched"
+        ],
+        "title": "DatabaseReferenceCoverage",
         "type": "object"
       },
       "DatabaseSummary": {
@@ -2615,6 +2840,28 @@
         "title": "IdRef",
         "type": "object"
       },
+      "ListResponse_AttributeReferenceMatch_": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AttributeReferenceMatch"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "ListResponse[AttributeReferenceMatch]",
+        "type": "object"
+      },
       "ListResponse_DatabaseSummary_": {
         "additionalProperties": true,
         "properties": {
@@ -2703,6 +2950,50 @@
         "title": "ListResponse[Group]",
         "type": "object"
       },
+      "ListResponse_MatchedAttribute_": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedAttribute"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "ListResponse[MatchedAttribute]",
+        "type": "object"
+      },
+      "ListResponse_MatchedTerm_": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedTerm"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "ListResponse[MatchedTerm]",
+        "type": "object"
+      },
       "ListResponse_Owner_": {
         "additionalProperties": true,
         "properties": {
@@ -2745,6 +3036,28 @@
           "count"
         ],
         "title": "ListResponse[PublicConnection]",
+        "type": "object"
+      },
+      "ListResponse_ReferenceOntology_": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceOntology"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "ListResponse[ReferenceOntology]",
         "type": "object"
       },
       "ListResponse_SqlAttribute_": {
@@ -2813,6 +3126,28 @@
         "title": "ListResponse[TagChip]",
         "type": "object"
       },
+      "ListResponse_TermReferenceMatch_": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TermReferenceMatch"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "ListResponse[TermReferenceMatch]",
+        "type": "object"
+      },
       "ListResponse_Zone_": {
         "additionalProperties": true,
         "properties": {
@@ -2833,6 +3168,272 @@
           "count"
         ],
         "title": "ListResponse[Zone]",
+        "type": "object"
+      },
+      "MatchStatus": {
+        "description": "Where a match between a discovered and a reference term stands.\n\n``suggested`` is what the match step proposed, and the step may replace or\nremove it on a later run. ``certified`` and ``rejected`` are a person's\ndecisions, and the step never changes either: a rejected pair is kept so\nthe same wrong suggestion is not made again.",
+        "enum": [
+          "suggested",
+          "certified",
+          "rejected"
+        ],
+        "title": "MatchStatus",
+        "type": "string"
+      },
+      "MatchedAttribute": {
+        "additionalProperties": true,
+        "description": "A discovered attribute matched to a reference attribute, with its columns.\n\n``term_id`` and ``term_name`` are the term the attribute belongs to, null\nwhen it belongs to none.",
+        "properties": {
+          "attribute_id": {
+            "title": "Attribute Id",
+            "type": "string"
+          },
+          "attribute_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute Name"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedAttributeColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "term_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Id"
+          },
+          "term_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Name"
+          }
+        },
+        "required": [
+          "attribute_id",
+          "status"
+        ],
+        "title": "MatchedAttribute",
+        "type": "object"
+      },
+      "MatchedAttributeColumn": {
+        "additionalProperties": true,
+        "description": "A column holding a matched attribute, with where it lives.",
+        "properties": {
+          "column_id": {
+            "title": "Column Id",
+            "type": "string"
+          },
+          "column_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Name"
+          },
+          "database_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Id"
+          },
+          "database_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Name"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Name"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          }
+        },
+        "required": [
+          "column_id"
+        ],
+        "title": "MatchedAttributeColumn",
+        "type": "object"
+      },
+      "MatchedTerm": {
+        "additionalProperties": true,
+        "description": "A discovered term matched to a reference term, with its tables.",
+        "properties": {
+          "database_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Database Names",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedTermTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "term_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Description"
+          },
+          "term_id": {
+            "title": "Term Id",
+            "type": "string"
+          },
+          "term_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Name"
+          }
+        },
+        "required": [
+          "term_id",
+          "status"
+        ],
+        "title": "MatchedTerm",
+        "type": "object"
+      },
+      "MatchedTermTable": {
+        "additionalProperties": true,
+        "description": "A table a matched term represents, with where it lives.",
+        "properties": {
+          "database_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Id"
+          },
+          "database_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Name"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Name"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          }
+        },
+        "required": [
+          "table_id"
+        ],
+        "title": "MatchedTermTable",
         "type": "object"
       },
       "ModelFormat": {
@@ -3134,6 +3735,33 @@
         "title": "PagedListResponse[PqlAnalysis]",
         "type": "object"
       },
+      "PagedListResponse_ReferenceTerm_": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceTerm"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "count",
+          "total"
+        ],
+        "title": "PagedListResponse[ReferenceTerm]",
+        "type": "object"
+      },
       "PagedListResponse_Rule_": {
         "additionalProperties": true,
         "properties": {
@@ -3340,6 +3968,358 @@
           "database_name"
         ],
         "title": "PublicConnection",
+        "type": "object"
+      },
+      "ReferenceAttribute": {
+        "additionalProperties": true,
+        "description": "A property of a reference term. It belongs to no column.\n\n``imported_id`` is the id the ontology's document gave it, which stays the\nsame between versions; ``id`` is this store's own.",
+        "properties": {
+          "datatype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datatype"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "imported_id": {
+            "title": "Imported Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reference_term_id": {
+            "title": "Reference Term Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "imported_id",
+          "reference_term_id",
+          "name"
+        ],
+        "title": "ReferenceAttribute",
+        "type": "object"
+      },
+      "ReferenceCoverage": {
+        "additionalProperties": true,
+        "description": "Coverage of one reference ontology; ``database`` only when one was named.",
+        "properties": {
+          "database": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseReferenceCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ontology_id": {
+            "title": "Ontology Id",
+            "type": "string"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceTermCoverage"
+            },
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ontology_id"
+        ],
+        "title": "ReferenceCoverage",
+        "type": "object"
+      },
+      "ReferenceMatchRun": {
+        "additionalProperties": true,
+        "description": "The latest on-demand run of the match step.\n\n``running`` is true until it ends. ``summary`` is set when it ended well,\n``error`` when it failed. Every field is empty before the first run since\nthe server started.",
+        "properties": {
+          "database_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Name"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceMatchRunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "running"
+        ],
+        "title": "ReferenceMatchRun",
+        "type": "object"
+      },
+      "ReferenceMatchRunSummary": {
+        "additionalProperties": true,
+        "description": "What one run of the match step did.\n\n``checked`` counts the terms checked over every ontology; ``failed`` the\nterms whose check failed and will be tried again on the next run.",
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "suggested_attributes": {
+            "title": "Suggested Attributes",
+            "type": "integer"
+          },
+          "suggested_terms": {
+            "title": "Suggested Terms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checked",
+          "suggested_terms",
+          "suggested_attributes",
+          "failed"
+        ],
+        "title": "ReferenceMatchRunSummary",
+        "type": "object"
+      },
+      "ReferenceOntology": {
+        "additionalProperties": true,
+        "description": "An imported reference ontology: a named, versioned vocabulary.\n\n``revision`` goes up whenever an import changes the ontology or its\nvectors are rebuilt. ``term_count`` is how many terms it holds.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "term_count": {
+            "title": "Term Count",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "revision",
+          "term_count"
+        ],
+        "title": "ReferenceOntology",
+        "type": "object"
+      },
+      "ReferenceTerm": {
+        "additionalProperties": true,
+        "description": "A business concept in a reference ontology, with its attributes.\n\nIt belongs to no table. ``imported_id`` is as on :class:`ReferenceAttribute`.",
+        "properties": {
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceAttribute"
+            },
+            "title": "Attributes",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "imported_id": {
+            "title": "Imported Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "imported_id",
+          "name"
+        ],
+        "title": "ReferenceTerm",
+        "type": "object"
+      },
+      "ReferenceTermCoverage": {
+        "additionalProperties": true,
+        "description": "How many discovered terms are matched to one reference term, by status.",
+        "properties": {
+          "certified": {
+            "title": "Certified",
+            "type": "integer"
+          },
+          "imported_id": {
+            "title": "Imported Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reference_term_id": {
+            "title": "Reference Term Id",
+            "type": "string"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "suggested": {
+            "title": "Suggested",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reference_term_id",
+          "imported_id",
+          "name",
+          "certified",
+          "suggested",
+          "rejected"
+        ],
+        "title": "ReferenceTermCoverage",
+        "type": "object"
+      },
+      "ReferenceVectorRebuild": {
+        "additionalProperties": true,
+        "description": "How many vectors a rebuild of one reference ontology wrote.",
+        "properties": {
+          "ontology_id": {
+            "title": "Ontology Id",
+            "type": "string"
+          },
+          "written": {
+            "title": "Written",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ontology_id",
+          "written"
+        ],
+        "title": "ReferenceVectorRebuild",
         "type": "object"
       },
       "Rule": {
@@ -5746,6 +6726,134 @@
         "title": "TermListItem",
         "type": "object"
       },
+      "TermMatchSet": {
+        "description": "The reference term to match a discovered term to, by its id in this store.",
+        "properties": {
+          "reference_term_id": {
+            "minLength": 1,
+            "title": "Reference Term Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference_term_id"
+        ],
+        "title": "TermMatchSet",
+        "type": "object"
+      },
+      "TermReferenceMatch": {
+        "additionalProperties": true,
+        "description": "A discovered term's match to a reference term.\n\n``status`` is ``suggested`` (the match step proposed it), ``certified`` (a\nperson confirmed or set it) or ``rejected`` (a person said no).\n``created_by`` and ``modified_by`` are user ids, null for the match step\nor an import with no caller named.",
+        "properties": {
+          "created": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "modified_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified By"
+          },
+          "reference_ontology_id": {
+            "title": "Reference Ontology Id",
+            "type": "string"
+          },
+          "reference_ontology_name": {
+            "title": "Reference Ontology Name",
+            "type": "string"
+          },
+          "reference_ontology_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Ontology Version"
+          },
+          "reference_term_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Term Description"
+          },
+          "reference_term_id": {
+            "title": "Reference Term Id",
+            "type": "string"
+          },
+          "reference_term_imported_id": {
+            "title": "Reference Term Imported Id",
+            "type": "string"
+          },
+          "reference_term_name": {
+            "title": "Reference Term Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "term_id": {
+            "title": "Term Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term_id",
+          "reference_term_id",
+          "reference_term_imported_id",
+          "reference_term_name",
+          "reference_ontology_id",
+          "reference_ontology_name",
+          "status"
+        ],
+        "title": "TermReferenceMatch",
+        "type": "object"
+      },
       "TermSummary": {
         "additionalProperties": true,
         "description": "The three fields every Term projection carries.",
@@ -7971,7 +9079,7 @@
     },
     "/api/model/import": {
       "post": {
-        "description": "Import a native Auto Ontology or Apache Ossie model YAML file or raw YAML body.",
+        "description": "Import a native Auto Ontology or Apache Ossie model YAML file or raw YAML body.\n\nWith ``replace`` the caller needs the catalog-wide edit permission. So does\nan import without it when the document carries a reference ontology, which\nevery database shares, or a certified or rejected reference match, which\nis a person's decision. A document that is refused writes nothing.",
         "operationId": "import_model_api_model_import_post",
         "parameters": [
           {
@@ -8380,6 +9488,506 @@
         "summary": "Entity Coverage",
         "tags": [
           "metadata"
+        ]
+      }
+    },
+    "/api/reference-attributes/{reference_attribute_id}/matches": {
+      "get": {
+        "description": "Return the column attributes matched to a reference attribute, in every database.\n\nEach attribute comes with the term it belongs to and every column that\nholds it, with its table, schema and database. Ordered by attribute name,\nthen term name. 404 for an unknown reference attribute.",
+        "operationId": "list_attributes_matched_to_reference_attribute_api_reference_attributes__reference_attribute_id__matches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference_attribute_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Attribute Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only matches with these statuses. Repeat to give several. Omit for suggested and certified, which leaves rejections out.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/MatchStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only matches with these statuses. Repeat to give several. Omit for suggested and certified, which leaves rejections out.",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_MatchedAttribute_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Attributes Matched To Reference Attribute",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-matching/status": {
+      "get": {
+        "description": "Report the latest match run started through this API.\n\n``running`` is true until it ends. ``summary`` says how many terms were\nchecked, how many term and attribute suggestions were written, and how\nmany terms failed and will be tried again; ``error`` is set instead when\nthe run failed. All empty before the first run since the server started.\nRuns at the end of a compilation are not reported here.",
+        "operationId": "reference_matching_status_api_reference_matching_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_ReferenceMatchRun_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reference Matching Status",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-matching/trigger": {
+      "post": {
+        "description": "Start matching discovered terms and attributes to the reference ontologies.\n\nThe run asks the model about each term that is due and can take minutes,\nso this answers at once and the run carries on; read\n``GET /reference-matching/status`` for its progress and outcome. It writes\nsuggestions only and never changes a certified or rejected match. With no\nreference ontology imported it does nothing.\n\nCompilation runs the same step when it ends, so 409 while a compilation\nis running, and while another run is. Needs catalog-wide edit permission.",
+        "operationId": "trigger_reference_matching_api_reference_matching_trigger_post",
+        "parameters": [
+          {
+            "description": "Match only this database's terms. Omit to match every database.",
+            "in": "query",
+            "name": "database_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Match only this database's terms. Omit to match every database.",
+              "title": "Database Name"
+            }
+          },
+          {
+            "description": "Check every term again, not only those not yet checked against the current version of each reference ontology.",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Check every term again, not only those not yet checked against the current version of each reference ontology.",
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Reference Matching",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-ontologies": {
+      "get": {
+        "description": "Return every reference ontology, ordered by name.\n\nEach carries its name, version label, description, how many terms it\nholds, and its revision, which goes up whenever an import changes it.",
+        "operationId": "list_reference_ontologies_api_reference_ontologies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_ReferenceOntology_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Reference Ontologies",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-ontologies/{ontology_id}": {
+      "delete": {
+        "description": "Delete a reference ontology with its terms, attributes, matches and vectors.\n\nEvery match to it goes, certified and rejected ones included. Discovered\nterms and attributes that had a certified match to it are embedded again,\nsince that match made them findable by the reference name. Needs\ncatalog-wide edit permission. 404 for an unknown ontology.",
+        "operationId": "delete_reference_ontology_api_reference_ontologies__ontology_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ontology_id",
+            "required": true,
+            "schema": {
+              "title": "Ontology Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_IdRef_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Reference Ontology",
+        "tags": [
+          "reference-ontologies"
+        ]
+      },
+      "get": {
+        "description": "Return one reference ontology by id. Its terms are read separately.",
+        "operationId": "get_reference_ontology_api_reference_ontologies__ontology_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ontology_id",
+            "required": true,
+            "schema": {
+              "title": "Ontology Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_ReferenceOntology_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Reference Ontology",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-ontologies/{ontology_id}/coverage": {
+      "get": {
+        "description": "Return how much of a reference ontology is used across the catalog.\n\n``terms`` has one row per reference term, by name, counting the\ndiscovered terms matched to it as ``certified``, ``suggested`` and\n``rejected``; a term nothing is matched to has zeros. With\n``database_name``, ``database`` counts that database's discovered terms by\nwhether they have a certified match in the ontology, only a suggestion, or\nneither. 404 for an unknown ontology or database.",
+        "operationId": "get_reference_coverage_api_reference_ontologies__ontology_id__coverage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ontology_id",
+            "required": true,
+            "schema": {
+              "title": "Ontology Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also say how much of this database is matched to the ontology.",
+            "in": "query",
+            "name": "database_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also say how much of this database is matched to the ontology.",
+              "title": "Database Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_ReferenceCoverage_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Reference Coverage",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-ontologies/{ontology_id}/embeddings": {
+      "post": {
+        "description": "Embed every term of a reference ontology again, replacing its vectors.\n\nFor an ontology imported with embedding off, or whose vectors were lost.\nThe match step searches these vectors for candidates. Answers with how\nmany were written, once they are. Needs catalog-wide edit permission. 404\nfor an unknown ontology; 503 when no embedding endpoint is configured.",
+        "operationId": "rebuild_reference_embeddings_api_reference_ontologies__ontology_id__embeddings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ontology_id",
+            "required": true,
+            "schema": {
+              "title": "Ontology Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_ReferenceVectorRebuild_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebuild Reference Embeddings",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-ontologies/{ontology_id}/terms": {
+      "get": {
+        "description": "Return the terms of one reference ontology, each with its attributes.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` counts every term the ontology holds. Omitting\n*limit* returns every term.\n\n``imported_id`` is the id the ontology's document gave a term or\nattribute, which stays the same between versions; ``id`` is the one the\nmatch routes take.",
+        "operationId": "list_reference_terms_api_reference_ontologies__ontology_id__terms_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ontology_id",
+            "required": true,
+            "schema": {
+              "title": "Ontology Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows to skip before the page starts.",
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Rows to skip before the page starts.",
+              "minimum": 0,
+              "title": "Skip",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size, at most 100. Omit to return every matching row in one response.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Page size, at most 100. Omit to return every matching row in one response.",
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagedListResponse_ReferenceTerm_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Reference Terms",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/reference-terms/{reference_term_id}/matches": {
+      "get": {
+        "description": "Return the discovered terms matched to a reference term, in every database.\n\nAnswers \"where do we hold this?\": each term comes with the databases,\nschemas and tables it represents. Ordered by term name. 404 for an unknown\nreference term.",
+        "operationId": "list_terms_matched_to_reference_term_api_reference_terms__reference_term_id__matches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference_term_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only matches with these statuses. Repeat to give several. Omit for suggested and certified, which leaves rejections out.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/MatchStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only matches with these statuses. Repeat to give several. Omit for suggested and certified, which leaves rejections out.",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_MatchedTerm_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Terms Matched To Reference Term",
+        "tags": [
+          "reference-ontologies"
         ]
       }
     },
@@ -10004,6 +11612,551 @@
         "summary": "Update Column Attribute",
         "tags": [
           "terms"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/column-attributes/{attr_id}/reference-matches": {
+      "get": {
+        "description": "Return a column attribute's matches to reference attributes, in every status.\n\nAs ``GET /terms/{term_id}/reference-matches``; each also names the\nreference term the reference attribute belongs to. 404 when the term is\nnot visible or the attribute is not one of its own.",
+        "operationId": "list_attribute_reference_matches_api_terms__term_id__column_attributes__attr_id__reference_matches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attr_id",
+            "required": true,
+            "schema": {
+              "title": "Attr Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_AttributeReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Attribute Reference Matches",
+        "tags": [
+          "reference-ontologies"
+        ]
+      },
+      "post": {
+        "description": "Match a column attribute to a reference attribute by hand, as certified.\n\nAs ``POST /terms/{term_id}/reference-matches``: any other\nsuggested-or-certified match the attribute had in that ontology is\nremoved, and the attribute is embedded again. Needs the permission the\ncolumn-attribute update route needs. 404 for an unknown attribute or\nreference attribute.",
+        "operationId": "set_attribute_reference_match_api_terms__term_id__column_attributes__attr_id__reference_matches_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attr_id",
+            "required": true,
+            "schema": {
+              "title": "Attr Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttributeMatchSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_AttributeReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Attribute Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/column-attributes/{attr_id}/reference-matches/{reference_attribute_id}": {
+      "delete": {
+        "description": "Remove a column attribute's match to a reference attribute, whatever its status.\n\nAs ``DELETE /terms/{term_id}/reference-matches/{reference_term_id}``: the\nattribute's term is checked again on the next match run.",
+        "operationId": "remove_attribute_reference_match_api_terms__term_id__column_attributes__attr_id__reference_matches__reference_attribute_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attr_id",
+            "required": true,
+            "schema": {
+              "title": "Attr Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reference_attribute_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Attribute Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_AttributeReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Attribute Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/column-attributes/{attr_id}/reference-matches/{reference_attribute_id}/certify": {
+      "post": {
+        "description": "Certify the match step's suggestion for a column attribute.\n\nAs ``POST /terms/{term_id}/reference-matches/{reference_term_id}/certify``:\n404 when there is no match to certify, 409 when it was rejected.",
+        "operationId": "certify_attribute_reference_match_api_terms__term_id__column_attributes__attr_id__reference_matches__reference_attribute_id__certify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attr_id",
+            "required": true,
+            "schema": {
+              "title": "Attr Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reference_attribute_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Attribute Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_AttributeReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certify Attribute Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/column-attributes/{attr_id}/reference-matches/{reference_attribute_id}/reject": {
+      "post": {
+        "description": "Record that a column attribute does not mean a reference attribute.\n\nAs ``POST /terms/{term_id}/reference-matches/{reference_term_id}/reject``.",
+        "operationId": "reject_attribute_reference_match_api_terms__term_id__column_attributes__attr_id__reference_matches__reference_attribute_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attr_id",
+            "required": true,
+            "schema": {
+              "title": "Attr Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reference_attribute_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Attribute Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_AttributeReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Attribute Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/reference-matches": {
+      "get": {
+        "description": "Return a term's matches to reference terms, in every status.\n\nOrdered by ontology name, then reference term name. Each names the\nreference term (its id, the id its ontology's document gave it, name and\ndescription), its ontology's name and version, the status \u2014 ``suggested``,\n``certified`` or ``rejected`` \u2014 and who set it and when. 404 when the term\nis not one ``GET /terms/{term_id}`` would return.",
+        "operationId": "list_term_reference_matches_api_terms__term_id__reference_matches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_TermReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Term Reference Matches",
+        "tags": [
+          "reference-ontologies"
+        ]
+      },
+      "post": {
+        "description": "Match a term to a reference term by hand, as certified.\n\nWorks whether or not the match step suggested it, and over a rejection.\nA term holds one suggested-or-certified match per reference ontology, so\nany other one it had in that ontology is removed; rejections stay. The\ncaller is recorded as the one who set it, and the term is embedded again\nso it can be found by the reference term's name.\n\nNeeds edit permission on the term. Answers with the term's matches after\nthe change. 404 for an unknown term or reference term.",
+        "operationId": "set_term_reference_match_api_terms__term_id__reference_matches_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermMatchSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_TermReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Term Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/reference-matches/{reference_term_id}": {
+      "delete": {
+        "description": "Remove a term's match to a reference term, whatever its status.\n\nUnlike a rejection, nothing is remembered: the next match run checks the\nterm again and may suggest the pair. Removing a rejection is how it is\nundone. When the match was certified, the term is embedded again. Needs\nedit permission on the term. 404 when there is no such match.",
+        "operationId": "remove_term_reference_match_api_terms__term_id__reference_matches__reference_term_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reference_term_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Term Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_TermReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Term Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/reference-matches/{reference_term_id}/certify": {
+      "post": {
+        "description": "Certify the match step's suggestion that a term means a reference term.\n\nThe caller is recorded as the one who certified it, and the term is\nembedded again. Certifying a match that is already certified changes\nnothing. Needs edit permission on the term. 404 when there is no match to\ncertify; 409 when the match was rejected, which only setting the match by\nhand overturns.",
+        "operationId": "certify_term_reference_match_api_terms__term_id__reference_matches__reference_term_id__certify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reference_term_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Term Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_TermReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certify Term Reference Match",
+        "tags": [
+          "reference-ontologies"
+        ]
+      }
+    },
+    "/api/terms/{term_id}/reference-matches/{reference_term_id}/reject": {
+      "post": {
+        "description": "Record that a term does not mean a reference term.\n\nWorks on a suggested or certified match, and on a pair never suggested.\nThe match step will not suggest the pair again; remove the match to let\nit. The caller is recorded as the one who rejected it. When the match was\ncertified, the term is embedded again without the reference name. Needs\nedit permission on the term. 404 for an unknown term or reference term.",
+        "operationId": "reject_term_reference_match_api_terms__term_id__reference_matches__reference_term_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reference_term_id",
+            "required": true,
+            "schema": {
+              "title": "Reference Term Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse_TermReferenceMatch_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Term Reference Match",
+        "tags": [
+          "reference-ontologies"
         ]
       }
     },

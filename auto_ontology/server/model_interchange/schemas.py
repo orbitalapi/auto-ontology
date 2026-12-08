@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelFormat(str, Enum):
@@ -97,11 +97,39 @@ class ModelDataLayer(BaseModel):
     joins: list[ModelJoin] = Field(default_factory=list)
 
 
+class ModelReferenceMatch(BaseModel):
+    """A link from a term or attribute to a term or attribute of a reference ontology.
+
+    The reference side is named the way any store can find it: by the
+    ontology's name and the id the ontology's document gave the term or
+    attribute. ``version`` is the ontology's version when the match was
+    exported; it is for the reader, and a different stored version is not an
+    error. ``suggested`` is what the match step proposed, ``certified`` and
+    ``rejected`` are a person's decisions.
+    """
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    ontology: str
+    version: str = ""
+    id: str
+    status: Literal["suggested", "certified", "rejected"]
+
+
+def _no_matches(value: list[ModelReferenceMatch]) -> bool:
+    return not value
+
+
 class ModelColumnAttribute(BaseModel):
     id: str
     name: str = ""
     description: str = ""
     column_id: str = ""
+    # Left out of a dump when empty, so an attribute with no match reads
+    # exactly as it did before matches existed.
+    matches: list[ModelReferenceMatch] = Field(
+        default_factory=list, exclude_if=_no_matches
+    )
 
 
 class ModelTerm(BaseModel):
@@ -112,6 +140,10 @@ class ModelTerm(BaseModel):
     generation_note: str | None = None
     represents: list[str] = Field(default_factory=list)
     columns_attributes: list[ModelColumnAttribute] = Field(default_factory=list)
+    # As on an attribute: absent when empty.
+    matches: list[ModelReferenceMatch] = Field(
+        default_factory=list, exclude_if=_no_matches
+    )
 
 
 class ModelSemanticFk(BaseModel):
@@ -153,9 +185,58 @@ class ModelSemanticLayer(BaseModel):
     custom_analyses: list[ModelCustomAnalysis] = Field(default_factory=list)
 
 
+class ModelReferenceAttribute(BaseModel):
+    """A property of a reference term. It belongs to no column."""
+
+    # YAML reads an unquoted ``7`` or ``2.1`` as a number; these are labels.
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    id: str
+    name: str
+    description: str = ""
+    datatype: str = ""
+
+
+class ModelReferenceTerm(BaseModel):
+    """A business concept in a reference ontology. It belongs to no table."""
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    id: str
+    name: str
+    description: str = ""
+    synonyms: list[str] = Field(default_factory=list)
+    attributes: list[ModelReferenceAttribute] = Field(default_factory=list)
+
+
+class ModelReferenceOntology(BaseModel):
+    """A named, versioned vocabulary imported from outside.
+
+    Its terms and attributes are not tied to any table or column. The ids are
+    chosen by whoever writes the document and must stay the same between
+    versions: they are how a later import finds the same term or attribute.
+    """
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    name: str
+    version: str = ""
+    description: str = ""
+    terms: list[ModelReferenceTerm] = Field(default_factory=list)
+
+
 class AutoOntologyModelDocument(BaseModel):
-    """Top-level Auto Ontology model document exchanged as YAML."""
+    """Top-level Auto Ontology model document exchanged as YAML.
+
+    A document can hold a database model, a reference ontology, or both.
+    """
 
     data_layer: ModelDataLayer = Field(default_factory=ModelDataLayer)
     semantic_layer: ModelSemanticLayer = Field(default_factory=ModelSemanticLayer)
     zones: list[dict[str, str]] = Field(default_factory=list)
+    # Left out of a dump when absent, rather than written as null: an export
+    # never carries one, so it reads exactly as before this section existed,
+    # and the Ossie converter refuses any root key it does not know.
+    reference_ontology: ModelReferenceOntology | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )

@@ -16,8 +16,12 @@ from auto_ontology.dal.model_interchange import (
     UnknownDatabaseIdsError,
 )
 from auto_ontology.dal.owners import CATALOG_EDIT, EditSubject
+from auto_ontology.server.identity import resolve_internal_user
 from auto_ontology.server.model_interchange import service
-from auto_ontology.server.model_interchange.schemas import ExportRequest
+from auto_ontology.server.model_interchange.schemas import (
+    AutoOntologyModelDocument,
+    ExportRequest,
+)
 from auto_ontology.server.owners import enforce_edit
 from auto_ontology.server.responses import ModelImportResponse
 
@@ -82,15 +86,26 @@ async def import_model(
     replace: bool = Query(default=True),
     embed: bool = Query(default=True),
 ) -> dict:
-    """Import a native Auto Ontology or Apache Ossie model YAML file or raw YAML body."""
+    """Import a native Auto Ontology or Apache Ossie model YAML file or raw YAML body.
+
+    With ``replace`` the caller needs the catalog-wide edit permission. So does
+    an import without it when the document carries a reference ontology, which
+    every database shares, or a certified or rejected reference match, which
+    is a person's decision. A document that is refused writes nothing.
+    """
+    catalog_wide = EditSubject(permission=CATALOG_EDIT, owner_id=None)
     if replace:
         # Replacement can update or delete semantics across several owners, so
         # it requires the caller's own catalog-wide permission rather than an
         # owner group's permission for any one row.
-        enforce_edit(
-            request,
-            EditSubject(permission=CATALOG_EDIT, owner_id=None),
-        )
+        enforce_edit(request, catalog_wide)
+
+    def authorize(document: AutoOntologyModelDocument) -> None:
+        # Checked once the document is read, since only its content says
+        # whether it holds shared vocabulary or decisions; still before any
+        # write. Already checked above when replacing.
+        if not replace and service.writes_shared_vocabulary_or_decisions(document):
+            enforce_edit(request, catalog_wide)
 
     if file is not None:
         raw = await file.read()
@@ -109,7 +124,13 @@ async def import_model(
         raise HTTPException(status_code=422, detail="YAML must be UTF-8") from exc
 
     try:
-        summary = service.import_model(yaml_text, replace=replace, embed=embed)
+        summary = service.import_model(
+            yaml_text,
+            replace=replace,
+            embed=embed,
+            user_id=resolve_internal_user(request, required=False),
+            authorize=authorize,
+        )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors()) from exc
     except AutoOntologyConversionError as exc:

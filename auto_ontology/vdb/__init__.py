@@ -50,6 +50,19 @@ CONVERSATION_SEMANTIC_VDB_COLLECTION: str = "conversation_semantic"
 #: meaning.
 ONE_HOP_PATH_VDB_COLLECTION: str = "1hop_pathes"
 
+#: Reference terms: one vector per term of an imported reference ontology.
+#:
+#: A collection of its own, never rows in the semantic one. Every search that
+#: exists -- the agent's retrieval, candidates, FK resolution -- reads the
+#: semantic collection and would otherwise offer a reference term as a thing
+#: the agent can query, though it has no table. And a reset clears the
+#: semantic collection, while a reference ontology survives a reset: its rows
+#: would stay and its vectors would not. Only the match step searches here.
+#:
+#: The ``database_name`` column, which scopes every search, holds the
+#: reference ontology's id, so one search covers one ontology.
+REFERENCE_VDB_COLLECTION: str = "reference_terms"
+
 VDB_SCHEMA: str = "vdb"
 
 
@@ -135,3 +148,8 @@ def get_one_hop_path_vdb(
         collection_name=ONE_HOP_PATH_VDB_COLLECTION,
         reset=reset,
     )
+
+
+def get_reference_vdb() -> PostgresVDB:
+    """Build a PostgresVDB for the terms of imported reference ontologies."""
+    return get_vdb(collection_name=REFERENCE_VDB_COLLECTION)

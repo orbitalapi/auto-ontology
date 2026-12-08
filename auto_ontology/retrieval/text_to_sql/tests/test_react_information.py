@@ -57,6 +57,7 @@ def ctx(monkeypatch: pytest.MonkeyPatch) -> ToolContext:
         lambda term_id: (
             [
                 {
+                    "id": "a-amount",
                     "name": "Order Amount",
                     "description": "What was paid.",
                     "table_id": "tab-orders",
@@ -109,6 +110,9 @@ def ctx(monkeypatch: pytest.MonkeyPatch) -> ToolContext:
     )
     for search in ("_uncovered_physical_hits", "_name_hits"):
         setattr(search, lambda *_: [])
+    # No certified match anywhere unless a test says so.
+    setattr("fetch_certified_term_references", lambda _ids: {})
+    setattr("fetch_certified_attribute_references", lambda _ids: {})
     return ToolContext(connectors=[], database_name="shop")
 
 
@@ -268,3 +272,100 @@ def test_a_long_list_is_cut_and_counted(
 
     assert len(out) <= 200
     assert out.endswith("more tables not shown; search with words to narrow them.")
+
+
+# ---------------------------------------------------------------------------
+# Certified matches to a reference ontology
+# ---------------------------------------------------------------------------
+
+_TERM_REFERENCES = {
+    "t1": [{"name": "Sales Order", "synonyms": ["Purchase"], "ontology": "acme"}],
+}
+_ATTRIBUTE_REFERENCES = {
+    "a-amount": [
+        {
+            "name": "Order Value",
+            "reference_term_name": "Sales Order",
+            "ontology": "acme",
+        }
+    ],
+    "a1": [
+        {
+            "name": "Standing",
+            "reference_term_name": "Legal Entity",
+            "ontology": "acme",
+        },
+        {"name": "Status", "reference_term_name": "Party", "ontology": "fibo"},
+    ],
+}
+
+
+@pytest.fixture
+def certified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Order certified to Sales Order; two attributes certified too."""
+    monkeypatch.setattr(
+        info_module,
+        "fetch_certified_term_references",
+        lambda ids: {i: _TERM_REFERENCES[i] for i in ids if i in _TERM_REFERENCES},
+    )
+    monkeypatch.setattr(
+        info_module,
+        "fetch_certified_attribute_references",
+        lambda ids: {
+            i: _ATTRIBUTE_REFERENCES[i] for i in ids if i in _ATTRIBUTE_REFERENCES
+        },
+    )
+
+
+def test_a_certified_term_names_its_reference_term_and_ontology(
+    ctx: ToolContext, certified: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _found(monkeypatch, [{"id": "t1", "label": "Term"}])
+
+    assert information(ctx, "order") == "\n".join(
+        [
+            "TERM Order — A purchase. (also: Sale)",
+            "  Reference term: Sales Order (acme)",
+            "  Stored in: shop.orders",
+            "  Attributes:",
+            "    Order Amount (shop.orders.amount) — What was paid.",
+            "      Reference attribute: Order Value of Sales Order (acme)",
+            "  Definitions:",
+            "    Revenue — Paid minus discount.",
+            "      SQL: SUM(amount)",
+        ]
+    )
+
+
+def test_the_list_of_terms_names_the_reference_term_of_a_certified_one(
+    ctx: ToolContext, certified: None
+) -> None:
+    assert information(ctx, "", ["term"]) == (
+        "TERM Customer — A buyer.\n"
+        "TERM Order — A purchase. (also: Sale)\n"
+        "  Reference term: Sales Order (acme)"
+    )
+
+
+def test_a_certified_attribute_names_its_reference_attributes(
+    ctx: ToolContext, certified: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _found(monkeypatch, [{"id": "a1", "label": "ColumnAttribute"}])
+
+    assert information(ctx, "status") == (
+        "ATTRIBUTE Customer Status (of Customer) — column shop.customers.status: "
+        "Active or not.\n"
+        "  Reference attributes: Standing of Legal Entity (acme); "
+        "Status of Party (fibo)"
+    )
+
+
+def test_a_term_with_no_certified_match_reads_as_before(
+    ctx: ToolContext, certified: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Customer has no certified match: a suggestion never reaches these reads."""
+    _found(monkeypatch, [{"id": "t2", "label": "Term"}])
+
+    assert information(ctx, "customer") == (
+        "TERM Customer — A buyer.\n  Stored in: shop.customers"
+    )

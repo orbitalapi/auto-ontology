@@ -38,7 +38,10 @@ One call does three things, all through existing data-access functions:
    (:func:`find_join_path`), and the near-copies of every new table
    (:mod:`.siblings`).
 
-The model sees only tables and columns, with their descriptions.
+The model sees only tables and columns, with their descriptions. A table
+whose term a person certified as meaning a term of a reference ontology also
+names that reference term, so the model can tie a question asked in the
+reference vocabulary ("legal entities") to the table it found.
 
 The result is rendered as text and capped in size. The same query against the
 same catalog returns the same text.
@@ -60,6 +63,7 @@ from auto_ontology.dal.datasources import (
     fetch_schema_ids_for_database,
     fetch_tables_by_ids,
 )
+from auto_ontology.dal.reference_matches import fetch_certified_table_references
 from auto_ontology.dal.search import fetch_global_search, search_tokens
 from auto_ontology.dal.terms import fetch_semantic_coverage, fetch_term_table_pairs
 from auto_ontology.retrieval.data_access.candidates import _get_candidates_information
@@ -405,10 +409,48 @@ def _shown_columns(table: dict, matched: set[str]) -> tuple[list[dict], int]:
     return chosen, len(columns) - len(chosen)
 
 
-def _table_block(table: dict, matched: set[str], seen_before: bool) -> str:
+def reference_line(
+    indent: str, kind: str, references: list[dict[str, Any]] | None
+) -> str:
+    """``<indent>Reference term: Legal Entity (acme)``, or ``""`` for none.
+
+    *kind* is ``term`` or ``attribute``. Each reference is named with the
+    ontology it belongs to; an attribute's also with its reference term. Only
+    certified matches are ever passed here.
+    """
+    named = list(
+        dict.fromkeys(
+            (
+                f"{ref['name']} of {ref['reference_term_name']}"
+                if ref.get("reference_term_name")
+                else ref["name"]
+            )
+            + f" ({ref['ontology']})"
+            for ref in references or []
+        )
+    )
+    if not named:
+        return ""
+    plural = "s" if len(named) > 1 else ""
+    return f"{indent}Reference {kind}{plural}: {'; '.join(named)}"
+
+
+def _header_lines(table: dict, references: list[dict[str, Any]] | None) -> list[str]:
+    """The ``TABLE`` line, then the reference terms its terms are certified to."""
     header = f"TABLE {_qualified(table)}"
     if table.get("description"):
         header += f" — {_clip(table['description'], _MAX_DESCRIPTION_CHARS)}"
+    line = reference_line("  ", "term", references)
+    return [header, line] if line else [header]
+
+
+def _table_block(
+    table: dict,
+    matched: set[str],
+    seen_before: bool,
+    references: list[dict[str, Any]] | None = None,
+) -> str:
+    header, *reference = _header_lines(table, references)
     if seen_before:
         lowered = {m.lower() for m in matched}
         columns = [
@@ -420,7 +462,7 @@ def _table_block(table: dict, matched: set[str], seen_before: bool) -> str:
         return "\n".join(lines + [_column_line(c) for c in columns])
     columns, hidden = _shown_columns(table, matched)
     lowered = {m.lower() for m in matched}
-    lines = [header] + [_column_line(c, lowered) for c in columns]
+    lines = [header, *reference] + [_column_line(c, lowered) for c in columns]
     if hidden:
         lines.append(
             f"  … {hidden} more columns not shown; retrieve with a narrower query "
@@ -429,16 +471,16 @@ def _table_block(table: dict, matched: set[str], seen_before: bool) -> str:
     return "\n".join(lines)
 
 
-def _short_table_block(table: dict, matched: set[str]) -> str:
+def _short_table_block(
+    table: dict, matched: set[str], references: list[dict[str, Any]] | None = None
+) -> str:
     """*table* in a few lines, for when its full block does not fit.
 
-    Keeps the description and the columns a query most likely needs -- the
-    matched ones, the key and the foreign keys -- without their descriptions,
-    and says how to see the rest.
+    Keeps the description, the reference terms, and the columns a query most
+    likely needs -- the matched ones, the key and the foreign keys -- without
+    their descriptions, and says how to see the rest.
     """
-    header = f"TABLE {_qualified(table)}"
-    if table.get("description"):
-        header += f" — {_clip(table['description'], _MAX_DESCRIPTION_CHARS)}"
+    header, *reference = _header_lines(table, references)
     keys = {str(k) for k in table.get("pk") or []}
     lowered = {m.lower() for m in matched}
     columns = list(table.get("columns") or [])
@@ -449,7 +491,7 @@ def _short_table_block(table: dict, matched: set[str]) -> str:
         or str(c.get("name")) in keys
         or c.get("semantic_fk")
     ]
-    lines = [header + " (shortened to fit)"]
+    lines = [header + " (shortened to fit)", *reference]
     for column in kept:
         line = f"  {column.get('name')} {column.get('data_type') or ''}".rstrip()
         if str(column.get("name") or "").lower() in lowered:
@@ -753,8 +795,15 @@ def retrieve(ctx: ToolContext, query: str, kinds: list[str] | None = None) -> st
     # Most useful first, since the limit shortens or only names what comes
     # last: new tables, how they join, definitions that carry SQL, then tables
     # seen before. Each block carries the tables it names.
+    references = (
+        fetch_certified_table_references([str(t["id"]) for t in new_tables])
+        if new_tables
+        else {}
+    )
     new_blocks = {
-        str(t["id"]): _table_block(t, matched.get(str(t["id"]), set()), False)
+        str(t["id"]): _table_block(
+            t, matched.get(str(t["id"]), set()), False, references.get(str(t["id"]))
+        )
         for t in new_tables
     }
     named: list[tuple[str, set[tuple[str | None, str | None]]]] = [
@@ -792,7 +841,7 @@ def retrieve(ctx: ToolContext, query: str, kinds: list[str] | None = None) -> st
         )
     short_blocks = {
         new_blocks[str(t["id"])]: _short_table_block(
-            t, matched.get(str(t["id"]), set())
+            t, matched.get(str(t["id"]), set()), references.get(str(t["id"]))
         )
         for t in new_tables
     }

@@ -16,6 +16,7 @@ from auto_ontology.semantic.bridge_tables import build_bridge_tables_sql_attribu
 from auto_ontology.semantic.cancellation import is_cancelled
 from auto_ontology.semantic.domain import DomainSummary, load_domain_summary
 from auto_ontology.semantic.embed import build_semantic_embedder
+from auto_ontology.semantic.reference_match import match_reference_ontologies
 from auto_ontology.semantic.semantic_fk import resolve_semantic_fks
 from auto_ontology.semantic.term_families import resolve_term_families
 from auto_ontology.semantic.unmatched_fks import attach_unmatched_fk_columns
@@ -54,6 +55,28 @@ def _report_fallback_terms(database_name: str) -> None:
             len(fallback_terms),
             displayed_terms,
             f" and {remaining} more" if remaining else "",
+        )
+
+
+def _match_reference_ontologies(database_name: str) -> None:
+    """Match this database's terms to the reference ontologies, if there are any.
+
+    Last, because it reads the terms and attributes every earlier stage wrote.
+    It can never fail the compilation: the terms it reads are already usable,
+    and a term whose check fails is retried on the next pass anyway.
+    """
+    if is_cancelled():
+        return
+    try:
+        logger.info("=" * 60)
+        logger.info("Matching terms to reference ontologies…")
+        logger.info("=" * 60)
+        match_reference_ontologies(database_name)
+    except Exception:
+        logger.exception(
+            "Reference ontology matching failed (database=%r); the compilation "
+            "is unaffected and the next pass tries again",
+            database_name,
         )
 
 
@@ -118,8 +141,8 @@ def _run_semantic_compilation(
         _report_fallback_terms(database_name)
         logger.info(
             "Semantic compilation cancelled (database=%r) — skipping the term "
-            "family, FK, unmatched-FK, SqlAttribute, bridge-table and "
-            "attribute-description stages; "
+            "family, FK, unmatched-FK, SqlAttribute, bridge-table, "
+            "attribute-description and reference-matching stages; "
             "%d table(s) "
             "compiled in %.1fs",
             database_name,
@@ -178,6 +201,8 @@ def _run_semantic_compilation(
         logger.info("=" * 60)
         described_count = describe_column_attributes(database_name)
         logger.info("ColumnAttributes described: %d", described_count)
+
+        _match_reference_ontologies(database_name)
     except Exception as later_error:
         if table_failure is not None:
             logger.exception(

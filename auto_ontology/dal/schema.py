@@ -1117,6 +1117,197 @@ analysis = Table(
 )
 
 # ---------------------------------------------------------------------------
+# Reference ontologies
+# ---------------------------------------------------------------------------
+#
+# A reference ontology is a named, versioned vocabulary imported from outside:
+# an industry standard, a company glossary, or another deployment's terms. Its
+# terms and attributes belong to no table or column.
+#
+# Kept in tables of their own rather than in `term` with another `source`. A
+# term with no table is hidden from every list today, an attribute cannot exist
+# without a column, and one read that forgot a `source` filter would show
+# reference terms to the agent as if they were tables it could query. Separate
+# tables cannot leak into any existing read.
+#
+# Names and ids are unique within one ontology, not across them: two
+# ontologies can both define `Customer`, with the same id. The id is the one
+# the document gave the term or attribute, so it is required here, unlike the
+# `imported_id` of the tables above, and it is how a later import of the same
+# ontology finds the same row. An attribute's id is unique across its whole
+# ontology, which lets it move to another term between versions; the database
+# can only hold it unique within its term, so the import checks the rest.
+
+reference_ontology = Table(
+    "reference_ontology",
+    METADATA,
+    _id(),
+    Column("name", Text, nullable=False, unique=True),
+    # Whatever label the document gives, such as `2.1.0`. Not parsed or ordered.
+    Column("version", Text, nullable=True),
+    Column("description", Text, nullable=True),
+    # Goes up by one whenever an import changes anything in this ontology,
+    # again when the vectors that import queued are written, and whenever the
+    # vectors are rebuilt. The match step records the revision it checked each
+    # discovered term against (`term__reference_ontology`), so a term is asked
+    # about again only once the ontology has moved on.
+    Column("revision", Integer, nullable=False, server_default=text("0")),
+)
+
+reference_term = Table(
+    "reference_term",
+    METADATA,
+    _id(),
+    Column(
+        "reference_ontology_id",
+        Text,
+        ForeignKey(reference_ontology.c.id, ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("name", Text, nullable=False),
+    Column("description", Text, nullable=True),
+    Column("synonyms", ARRAY(Text), nullable=True),
+    Column("imported_id", Text, nullable=False),
+    UniqueConstraint(
+        "reference_ontology_id", "name", name="uq_reference_term_ontology_name"
+    ),
+    UniqueConstraint(
+        "reference_ontology_id",
+        "imported_id",
+        name="uq_reference_term_ontology_imported_id",
+    ),
+)
+
+reference_attribute = Table(
+    "reference_attribute",
+    METADATA,
+    _id(),
+    Column(
+        "reference_term_id",
+        Text,
+        ForeignKey(reference_term.c.id, ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("name", Text, nullable=False),
+    Column("description", Text, nullable=True),
+    Column("datatype", Text, nullable=True),
+    Column("imported_id", Text, nullable=False),
+    UniqueConstraint(
+        "reference_term_id", "name", name="uq_reference_attribute_term_name"
+    ),
+    UniqueConstraint(
+        "reference_term_id",
+        "imported_id",
+        name="uq_reference_attribute_term_imported_id",
+    ),
+)
+
+
+class MatchStatus(StrEnum):
+    """Where a match between a discovered and a reference term stands.
+
+    ``suggested`` is what the match step proposed, and the step may replace or
+    remove it on a later run. ``certified`` and ``rejected`` are a person's
+    decisions, and the step never changes either: a rejected pair is kept so
+    the same wrong suggestion is not made again.
+    """
+
+    SUGGESTED = "suggested"
+    CERTIFIED = "certified"
+    REJECTED = "rejected"
+
+
+def _match_status() -> tuple[Column, CheckConstraint]:
+    return (
+        Column("status", Text, nullable=False),
+        CheckConstraint(
+            f"status IN ({', '.join(repr(m.value) for m in MatchStatus)})",
+            name="status_value",
+        ),
+    )
+
+
+# MATCHES: Term -> ReferenceTerm, and ColumnAttribute -> ReferenceAttribute.
+#
+# One row per pair. A discovered term may hold any number of rejected pairs, but
+# at most one suggested-or-certified match per reference ontology; the DAL
+# (`auto_ontology.dal.reference_matches`) keeps that rule, since the ontology is
+# two joins away and a constraint cannot reach it. Matching never renames or
+# edits the discovered side: the reference name is shown beside it.
+#
+# Both ends cascade. A discovered term removed by a reset, and a reference term
+# removed by a replacing import, take their matches with them; the import lists
+# the certified ones it removed, so a person's decision is not lost silently.
+term__reference_term = Table(
+    "term__reference_term",
+    METADATA,
+    Column(
+        "term_id", Text, ForeignKey(term.c.id, ondelete="CASCADE"), primary_key=True
+    ),
+    Column(
+        "reference_term_id",
+        Text,
+        ForeignKey(reference_term.c.id, ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    *_match_status(),
+    *_edited(),
+)
+
+column_attribute__reference_attribute = Table(
+    "column_attribute__reference_attribute",
+    METADATA,
+    Column(
+        "attribute_id",
+        Text,
+        ForeignKey(column_attribute.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "reference_attribute_id",
+        Text,
+        ForeignKey(reference_attribute.c.id, ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    *_match_status(),
+    *_edited(),
+)
+
+# CHECKED_AGAINST: Term -> ReferenceOntology, at one revision of it.
+#
+# Compilation runs on a schedule, and asking the model about every term on
+# every run would cost the same calls for the same answers. A term is checked
+# again only when it has no row here for the ontology, when the ontology's
+# `revision` has moved past the one recorded, or when a caller forces it. A
+# check that failed is not recorded, so it is retried on the next run.
+#
+# One row per pair holding the last revision is all that rule needs: it never
+# asks which revisions came before. Attributes are checked as part of their
+# term, so they have no row of their own.
+term__reference_ontology = Table(
+    "term__reference_ontology",
+    METADATA,
+    Column(
+        "term_id", Text, ForeignKey(term.c.id, ondelete="CASCADE"), primary_key=True
+    ),
+    Column(
+        "reference_ontology_id",
+        Text,
+        ForeignKey(reference_ontology.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("revision", Integer, nullable=False),
+    Column(
+        "checked",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+)
+
+# ---------------------------------------------------------------------------
 # Zones
 # ---------------------------------------------------------------------------
 
@@ -1800,10 +1991,14 @@ __all__ = [
     "column__has_attribute",
     "column__semantic_fk",
     "column_attribute__term",
+    "column_attribute__reference_attribute",
     "column__foreign_key",
     "custom_analysis",
     "custom_analysis__sql",
     "pql_analysis",
+    "reference_attribute",
+    "reference_ontology",
+    "reference_term",
     "sql_attribute",
     "sql_attribute__sql",
     "sql_attribute__term",
@@ -1814,6 +2009,8 @@ __all__ = [
     "table__join",
     "table__term",
     "term",
+    "term__reference_ontology",
+    "term__reference_term",
     "term__term_family",
     "term_family",
     "text_attribute",
@@ -1822,6 +2019,7 @@ __all__ = [
     "GroupRole",
     "GROUP_ROLE_ADMIN",
     "GROUP_ROLE_VIEWER",
+    "MatchStatus",
     "zone",
     "zone_target",
 ]

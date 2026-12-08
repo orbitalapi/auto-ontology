@@ -18,7 +18,9 @@ behind rather than a catalog with half its semantics on top.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, literal, select, update
@@ -28,6 +30,11 @@ from auto_ontology.catalog.constants import Props
 from auto_ontology.catalog.model import CatalogNode
 from auto_ontology.catalog.store.queries import add_query
 from auto_ontology.dal import schema as s
+from auto_ontology.dal.reference_matches import (
+    fetch_certified_attribute_references,
+    fetch_certified_matches_to,
+    fetch_certified_term_references,
+)
 from auto_ontology.dal.custom_analyses import (
     detach_existing_sql_edges as detach_ca_sql_edges,
 )
@@ -37,6 +44,7 @@ from auto_ontology.dal.sql_attributes import (
     fetch_sql_attribute_docs,
     link_to_term,
 )
+from auto_ontology.semantic.reference_vectors import build_reference_term_row
 from auto_ontology.semantic.constants import (
     SEMANTIC_SOURCE,
     SQL_ATTR_SOURCE_BRIDGE,
@@ -64,6 +72,9 @@ from auto_ontology.server.model_interchange.schemas import (
     ModelDataLayer,
     ModelForeignKey,
     ModelJoin,
+    ModelReferenceMatch,
+    ModelReferenceOntology,
+    ModelReferenceTerm,
     ModelSchema,
     ModelSemanticFk,
     ModelSemanticLayer,
@@ -341,6 +352,15 @@ def _export_terms(database_ids: list[str]) -> list[dict[str, Any]]:
             }
         )
 
+    term_matches = _export_matches(_TERM_MATCHES, term_ids)
+    attribute_matches = _export_matches(
+        _ATTRIBUTE_MATCHES,
+        [attr["id"] for attrs in attributes.values() for attr in attrs],
+    )
+    for attrs in attributes.values():
+        for attr in attrs:
+            attr["matches"] = attribute_matches.get(attr["id"], [])
+
     return [
         {
             "id": row["id"],
@@ -350,9 +370,49 @@ def _export_terms(database_ids: list[str]) -> list[dict[str, Any]]:
             "generation_note": row["generation_note"],
             "represents": represents.get(row["id"], []),
             "columns_attributes": attributes.get(row["id"], []),
+            "matches": term_matches.get(row["id"], []),
         }
         for row in terms
     ]
+
+
+def _export_matches(
+    kind: _MatchKind, owner_ids: list[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """Owner id -> its matches, each named by ontology name and document id.
+
+    The reference side leaves by the id its ontology's document gave it, never
+    by this store's row id, so another store holding the same ontology finds
+    it. Every status is exported, rejections included, so a decision survives
+    the trip. Ordered by ontology name, then id.
+    """
+    if not owner_ids:
+        return {}
+    link, reference, ontology = kind.link, kind.reference, s.reference_ontology
+    owner_column = link.c[kind.owner_column]
+    joined, ontology_column = _with_reference_ontology(kind)
+    matches: dict[str, list[dict[str, Any]]] = {}
+    for row in store().query_read(
+        select(
+            owner_column.label("owner_id"),
+            ontology.c.name.label("ontology"),
+            ontology.c.version,
+            reference.c.imported_id.label("id"),
+            link.c.status,
+        )
+        .select_from(joined.join(ontology, ontology.c.id == ontology_column))
+        .where(owner_column.in_(sorted(set(owner_ids))))
+        .order_by(owner_column, ontology.c.name, reference.c.imported_id)
+    ):
+        matches.setdefault(row["owner_id"], []).append(
+            {
+                "ontology": row["ontology"],
+                "version": row["version"] or "",
+                "id": row["id"],
+                "status": row["status"],
+            }
+        )
+    return matches
 
 
 def _export_semantic_fks(database_ids: list[str]) -> list[dict[str, Any]]:
@@ -534,10 +594,12 @@ def assemble_export_document(
                     name=attr.get("name") or "",
                     description=attr.get("description") or "",
                     column_id=str(attr.get("column_id") or ""),
+                    matches=_model_matches(attr.get("matches")),
                 )
                 for attr in (row.get("columns_attributes") or [])
                 if attr.get("id") and str(attr.get("column_id") or "") in column_ids
             ],
+            matches=_model_matches(row.get("matches")),
         )
         for row in rows["terms"]
         if row.get("id")
@@ -588,6 +650,10 @@ def assemble_export_document(
         ),
         zones=[],
     )
+
+
+def _model_matches(rows: list[dict[str, Any]] | None) -> list[ModelReferenceMatch]:
+    return [ModelReferenceMatch(**row) for row in rows or []]
 
 
 def _column_live_id_map(catalog_rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -992,8 +1058,13 @@ def apply_import_model(
     *,
     replace: bool,
     embed_buffer: ImportEmbedBuffer | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Apply a validated model document.
+
+    *user_id* is the person importing. It is recorded as ``created_by`` and
+    ``modified_by`` on the reference matches the import creates or changes;
+    ``None`` leaves them blank, as for an import with no caller named.
 
     Entities are matched by ``imported_id`` (the YAML ``id``) or by a live ``id``
     equal to it, so a second import of the same document creates nothing.
@@ -1004,6 +1075,12 @@ def apply_import_model(
     included, so a failure part-way leaves nothing behind rather than a catalog
     with half its semantics on top.
     """
+    # Checked before the transaction opens: a document that breaks one of these
+    # rules is refused before anything is read or written.
+    if document.reference_ontology is not None:
+        _validate_reference_ontology(document.reference_ontology)
+    _validate_document_matches(document)
+
     id_map: dict[str, str] = {}
     column_meta: dict[str, ColumnCatalogMeta] = {}
     created: dict[str, int] = {
@@ -1015,12 +1092,20 @@ def apply_import_model(
         "column_attributes": 0,
         "sql_attributes": 0,
         "custom_analyses": 0,
+        "reference_terms": 0,
+        "reference_attributes": 0,
+        "term_matches": 0,
+        "attribute_matches": 0,
     }
     skipped: dict[str, int] = {key: 0 for key in created}
     # ``replace`` only: matched rows that took the document's values, and the
     # certified fields that kept theirs (#525).
     updated: dict[str, int] = {key: 0 for key in created}
+    reference_summary: dict[str, Any] | None = None
     conflicts: list[dict[str, Any]] = []
+    # Matches naming a reference ontology, term or attribute this store does
+    # not hold: skipped, like a table id from outside the document.
+    unresolved_matches: list[dict[str, Any]] = []
     # Terms this import renamed: their attributes' denormalised term_name
     # changed with them, so their vectors need rebuilding too.
     renamed_terms: set[str] = set()
@@ -1028,6 +1113,15 @@ def apply_import_model(
     schema_cache: dict[str | None, tuple[list[str], dict[str, Any]]] = {}
 
     with write_transaction():
+        if document.reference_ontology is not None:
+            reference_summary = _import_reference_ontology(
+                document.reference_ontology,
+                replace=replace,
+                created=created,
+                skipped=skipped,
+                updated=updated,
+                embed_buffer=embed_buffer,
+            )
         live_db_ids = _import_catalog(
             document, id_map, created, skipped, embed_buffer, column_meta
         )
@@ -1058,6 +1152,18 @@ def apply_import_model(
             conflicts=conflicts,
             renamed_terms=renamed_terms,
         )
+        reference_vocabulary_changed = _import_reference_matches(
+            document,
+            id_map,
+            replace=replace,
+            user_id=user_id,
+            created=created,
+            skipped=skipped,
+            updated=updated,
+            conflicts=conflicts,
+            unresolved=unresolved_matches,
+        )
+        _queue_reference_vocabulary(reference_vocabulary_changed, embed_buffer)
         _import_semantic_fks(document, id_map)
         # Created SqlAttributes embed the name each Term kept, which differs
         # from the document's when a rename was rejected.
@@ -1107,13 +1213,1128 @@ def apply_import_model(
             for key in _YAML_SOURCE_KEYS
         ),
         "custom_analyses": len(document.semantic_layer.custom_analyses),
+        "reference_ontology": reference_summary,
+        "unresolved_matches": unresolved_matches,
     }
     if embed_buffer is not None:
         summary["pending_embed"] = {
             "data_rows": len(embed_buffer.data_rows),
             "semantic_rows": len(embed_buffer.semantic_rows),
+            "reference_rows": len(embed_buffer.reference_rows),
         }
     return summary
+
+
+# ---------------------------------------------------------------------------
+# Reference ontologies
+# ---------------------------------------------------------------------------
+
+
+def _validate_reference_ontology(ontology: ModelReferenceOntology) -> None:
+    """Refuse a reference ontology that could not be stored as written.
+
+    Every problem is collected and reported together, so whoever fixes the
+    document sees all of them at once. Ids are one namespace across terms and
+    attributes, so an id alone always names one thing in the ontology.
+    """
+    problems: list[str] = []
+    if not ontology.name.strip():
+        problems.append("the reference ontology has no name")
+
+    ids: list[str] = []
+    term_names: list[str] = []
+    for position, term in enumerate(ontology.terms, start=1):
+        if term.id.strip():
+            ids.append(term.id)
+        else:
+            problems.append(f"reference term #{position} ({term.name!r}) has no id")
+        if term.name.strip():
+            term_names.append(term.name)
+        else:
+            problems.append(f"reference term {term.id!r} has no name")
+
+        attribute_names: list[str] = []
+        for attribute_position, attribute in enumerate(term.attributes, start=1):
+            if attribute.id.strip():
+                ids.append(attribute.id)
+            else:
+                problems.append(
+                    f"reference attribute #{attribute_position} "
+                    f"({attribute.name!r}) of term {term.id!r} has no id"
+                )
+            if attribute.name.strip():
+                attribute_names.append(attribute.name)
+            else:
+                problems.append(
+                    f"reference attribute {attribute.id!r} of term {term.id!r} "
+                    "has no name"
+                )
+        problems.extend(
+            f"reference term {term.id!r} has more than one attribute named {name!r}"
+            for name, count in Counter(attribute_names).items()
+            if count > 1
+        )
+
+    problems.extend(
+        f"id {identifier!r} is used by more than one reference term or attribute"
+        for identifier, count in Counter(ids).items()
+        if count > 1
+    )
+    problems.extend(
+        f"more than one reference term is named {name!r}"
+        for name, count in Counter(term_names).items()
+        if count > 1
+    )
+    _raise_reference_problems(ontology, problems)
+
+
+def _raise_reference_problems(
+    ontology: ModelReferenceOntology, problems: list[str]
+) -> None:
+    if not problems:
+        return
+    subject = (
+        f"reference ontology {ontology.name!r}"
+        if ontology.name.strip()
+        else "the reference ontology"
+    )
+    raise ModelImportValidationError(f"Cannot import {subject}: {'; '.join(problems)}")
+
+
+def _check_added_reference_rows(
+    ontology: ModelReferenceOntology,
+    stored_terms: dict[str, dict[str, Any]],
+    stored_attributes: dict[str, dict[str, Any]],
+) -> None:
+    """Refuse an adding import whose new rows clash with the ones it keeps.
+
+    Without replace every stored term and attribute stays as it is, under its
+    stored name and id, so a new one cannot take that name (in the ontology for
+    a term, in the term for an attribute) or that id. Checked here rather than
+    left to the unique constraints, which would fail the import with a database
+    error instead of saying what clashed.
+    """
+    problems: list[str] = []
+    stored_term_names = {row["name"]: key for key, row in stored_terms.items()}
+    problems.extend(
+        f"reference term {stored_term_names[term.name]!r}, which this import "
+        f"keeps, is already named {term.name!r}"
+        for term in ontology.terms
+        if term.id not in stored_terms and term.name in stored_term_names
+    )
+
+    stored_ids = set(stored_terms) | set(stored_attributes)
+    problems.extend(
+        f"id {term.id!r} already belongs to a reference attribute this import keeps"
+        for term in ontology.terms
+        if term.id in stored_attributes
+    )
+    problems.extend(
+        f"id {attribute.id!r} already belongs to a reference term this import keeps"
+        for term in ontology.terms
+        for attribute in term.attributes
+        if attribute.id in stored_terms
+    )
+
+    names_by_term_row: dict[str, dict[str, str]] = {}
+    for key, row in stored_attributes.items():
+        names_by_term_row.setdefault(row["reference_term_id"], {})[row["name"]] = key
+    for term in ontology.terms:
+        stored_term = stored_terms.get(term.id)
+        if stored_term is None:
+            continue
+        kept_names = names_by_term_row.get(stored_term["id"], {})
+        problems.extend(
+            f"reference term {term.id!r} keeps attribute "
+            f"{kept_names[attribute.name]!r}, which is already named "
+            f"{attribute.name!r}"
+            for attribute in term.attributes
+            if attribute.id not in stored_ids and attribute.name in kept_names
+        )
+    _raise_reference_problems(ontology, problems)
+
+
+def _temporary_name(table) -> Any:
+    """A name no real row holds, to step a row out of the way of a rename.
+
+    Names are unique within an ontology (or a term), and Postgres checks that
+    row by row. Two terms swapping names would fail on the first update, so
+    every row about to be renamed first takes a name made from its own id.
+    """
+    return literal("renaming ") + table.c.id
+
+
+def _upsert_reference_ontology(
+    ontology: ModelReferenceOntology, *, replace: bool
+) -> tuple[str, bool, bool]:
+    """The ontology's row id, found by name, whether it was created, and whether
+    its version or description changed.
+
+    An existing ontology takes the document's version and description only
+    under *replace*.
+    """
+    table = s.reference_ontology
+    values = {"version": ontology.version, "description": ontology.description}
+    rows = store().query_read(
+        select(table.c.id, table.c.version, table.c.description).where(
+            table.c.name == ontology.name
+        )
+    )
+    if not rows:
+        rows = store().query_write(
+            insert(table).values(name=ontology.name, **values).returning(table.c.id)
+        )
+        return rows[0]["id"], True, False
+    row = rows[0]
+    changed = replace and (
+        (row["version"] or "") != ontology.version
+        or (row["description"] or "") != ontology.description
+    )
+    if changed:
+        store().query_write(
+            update(table).where(table.c.id == row["id"]).values(**values)
+        )
+    return row["id"], False, changed
+
+
+def _queue_reference_vector(
+    embed_buffer: ImportEmbedBuffer | None,
+    ontology_id: str,
+    term_id: str,
+    term: ModelReferenceTerm,
+) -> None:
+    if embed_buffer is not None:
+        embed_buffer.reference_ontology_ids.add(ontology_id)
+        embed_buffer.reference_rows.append(
+            build_reference_term_row(
+                term_id=term_id,
+                ontology_id=ontology_id,
+                name=term.name,
+                description=term.description,
+                synonyms=term.synonyms,
+            )
+        )
+
+
+def _import_reference_ontology(
+    ontology: ModelReferenceOntology,
+    *,
+    replace: bool,
+    created: dict[str, int],
+    skipped: dict[str, int],
+    updated: dict[str, int],
+    embed_buffer: ImportEmbedBuffer | None = None,
+) -> dict[str, Any]:
+    """Create or update one reference ontology from the document.
+
+    The ontology is found by name, and its terms and attributes by the ids the
+    document gives them, so importing the same document twice changes nothing.
+
+    Under ``replace`` the document is the new version: the ontology takes its
+    version and description, a term or attribute with a known id takes the
+    document's values, one with a new id is created, and one the document no
+    longer holds is removed, its matches with it. The certified matches removed
+    that way are listed in the result, so a person's decision is never dropped
+    silently. An attribute is found by its id across the whole ontology, so one
+    that moves to another term between versions keeps its row.
+
+    Without ``replace`` the import only adds. An import without replace needs
+    no edit permission, so it must not be a way to rewrite an ontology: the
+    version, the description and every stored term and attribute stay as they
+    are, counted as skipped, and only new ids are created.
+
+    Either way, the ontology's revision goes up when anything in it changed,
+    so the match step checks its terms again. With an *embed_buffer*, the terms
+    created or whose text changed are queued for embedding, and the removed
+    ones for deletion from the vector store.
+    """
+    ontology_id, ontology_created, details_changed = _upsert_reference_ontology(
+        ontology, replace=replace
+    )
+    terms_table, attributes_table = s.reference_term, s.reference_attribute
+
+    stored_terms = {
+        row["imported_id"]: row
+        for row in store().query_read(
+            select(
+                terms_table.c.id,
+                terms_table.c.imported_id,
+                terms_table.c.name,
+                terms_table.c.description,
+                terms_table.c.synonyms,
+            ).where(terms_table.c.reference_ontology_id == ontology_id)
+        )
+    }
+    stored_attributes = {
+        row["imported_id"]: row
+        for row in store().query_read(
+            select(
+                attributes_table.c.id,
+                attributes_table.c.imported_id,
+                attributes_table.c.reference_term_id,
+                attributes_table.c.name,
+                attributes_table.c.description,
+                attributes_table.c.datatype,
+            )
+            .select_from(
+                attributes_table.join(
+                    terms_table,
+                    terms_table.c.id == attributes_table.c.reference_term_id,
+                )
+            )
+            .where(terms_table.c.reference_ontology_id == ontology_id)
+        )
+    }
+
+    if replace:
+        removed, removed_matches, changed = _replace_reference_rows(
+            ontology,
+            ontology_id,
+            stored_terms,
+            stored_attributes,
+            created=created,
+            skipped=skipped,
+            updated=updated,
+            embed_buffer=embed_buffer,
+        )
+    else:
+        changed = _add_reference_rows(
+            ontology,
+            ontology_id,
+            stored_terms,
+            stored_attributes,
+            created=created,
+            skipped=skipped,
+            embed_buffer=embed_buffer,
+        )
+        removed = {"reference_terms": 0, "reference_attributes": 0}
+        removed_matches = []
+
+    if ontology_created or details_changed or changed:
+        store().query_write(
+            update(s.reference_ontology)
+            .where(s.reference_ontology.c.id == ontology_id)
+            .values(revision=s.reference_ontology.c.revision + 1)
+        )
+
+    return {
+        "name": ontology.name,
+        "version": ontology.version,
+        "created": ontology_created,
+        "removed": removed,
+        "removed_certified_matches": removed_matches,
+    }
+
+
+def _add_reference_rows(
+    ontology: ModelReferenceOntology,
+    ontology_id: str,
+    stored_terms: dict[str, dict[str, Any]],
+    stored_attributes: dict[str, dict[str, Any]],
+    *,
+    created: dict[str, int],
+    skipped: dict[str, int],
+    embed_buffer: ImportEmbedBuffer | None,
+) -> bool:
+    """Create the terms and attributes with new ids; leave every stored one be.
+
+    A new attribute of a stored term is added to that term. Returns whether
+    anything was created.
+    """
+    _check_added_reference_rows(ontology, stored_terms, stored_attributes)
+    terms_table, attributes_table = s.reference_term, s.reference_attribute
+
+    term_row_ids = {key: row["id"] for key, row in stored_terms.items()}
+    new_terms = [term for term in ontology.terms if term.id not in stored_terms]
+    skipped["reference_terms"] += len(ontology.terms) - len(new_terms)
+    if new_terms:
+        for row in store().query_write(
+            insert(terms_table)
+            .values(
+                [
+                    {
+                        "reference_ontology_id": ontology_id,
+                        "imported_id": term.id,
+                        "name": term.name,
+                        "description": term.description,
+                        "synonyms": term.synonyms,
+                    }
+                    for term in new_terms
+                ]
+            )
+            .returning(terms_table.c.id, terms_table.c.imported_id)
+        ):
+            term_row_ids[row["imported_id"]] = row["id"]
+        created["reference_terms"] += len(new_terms)
+        for term in new_terms:
+            _queue_reference_vector(
+                embed_buffer, ontology_id, term_row_ids[term.id], term
+            )
+
+    new_attributes = [
+        {
+            "reference_term_id": term_row_ids[term.id],
+            "imported_id": attribute.id,
+            "name": attribute.name,
+            "description": attribute.description,
+            "datatype": attribute.datatype,
+        }
+        for term in ontology.terms
+        for attribute in term.attributes
+        if attribute.id not in stored_attributes
+    ]
+    skipped["reference_attributes"] += sum(
+        len(term.attributes) for term in ontology.terms
+    ) - len(new_attributes)
+    if new_attributes:
+        store().query_write(insert(attributes_table).values(new_attributes))
+        created["reference_attributes"] += len(new_attributes)
+    return bool(new_terms or new_attributes)
+
+
+def _restated_certified_matches(
+    ontology: ModelReferenceOntology,
+    stored_terms: dict[str, dict[str, Any]],
+    stored_attributes: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The certified matches whose discovered side reads differently after this version.
+
+    A discovered term certified to a reference term is embedded with that
+    term's name and synonyms, and a discovered attribute with its reference
+    attribute's name and that attribute's term's name. So a reference term
+    renamed restates the matches to it and to its attributes; one with new
+    synonyms only the matches to it; a reference attribute renamed, or moved to
+    another term, the matches to it. A new description restates nothing.
+    """
+    renamed_terms: list[str] = []
+    new_synonyms: list[str] = []
+    for term in ontology.terms:
+        stored = stored_terms.get(term.id)
+        if stored is None:
+            continue
+        if stored["name"] != term.name:
+            renamed_terms.append(stored["id"])
+        elif list(stored["synonyms"] or []) != term.synonyms:
+            new_synonyms.append(stored["id"])
+    restated_attributes = [
+        stored["id"]
+        for term in ontology.terms
+        for attribute in term.attributes
+        if (stored := stored_attributes.get(attribute.id)) is not None
+        and (
+            stored["name"] != attribute.name
+            or term.id not in stored_terms
+            or stored["reference_term_id"] != stored_terms[term.id]["id"]
+        )
+    ]
+    return [
+        *fetch_certified_matches_to(renamed_terms, restated_attributes),
+        *(
+            row
+            for row in fetch_certified_matches_to(new_synonyms, [])
+            if row["kind"] == "term"
+        ),
+    ]
+
+
+def _replace_reference_rows(
+    ontology: ModelReferenceOntology,
+    ontology_id: str,
+    stored_terms: dict[str, dict[str, Any]],
+    stored_attributes: dict[str, dict[str, Any]],
+    *,
+    created: dict[str, int],
+    skipped: dict[str, int],
+    updated: dict[str, int],
+    embed_buffer: ImportEmbedBuffer | None,
+) -> tuple[dict[str, int], list[dict[str, Any]], bool]:
+    """Make the stored terms and attributes exactly the document's.
+
+    Returns what was removed, the certified matches removed with it, and
+    whether anything changed.
+    """
+    terms_table, attributes_table = s.reference_term, s.reference_attribute
+    document_term_ids = {term.id for term in ontology.terms}
+    document_attribute_ids = {
+        attribute.id for term in ontology.terms for attribute in term.attributes
+    }
+    gone_terms = [
+        row for key, row in stored_terms.items() if key not in document_term_ids
+    ]
+    gone_attributes = [
+        row
+        for key, row in stored_attributes.items()
+        if key not in document_attribute_ids
+    ]
+    # Read before anything is deleted: the cascade takes the matches with it.
+    removed_matches = fetch_certified_matches_to(
+        [row["id"] for row in gone_terms], [row["id"] for row in gone_attributes]
+    )
+    if embed_buffer is not None:
+        embed_buffer.replaced_semantic_ids.update(
+            row["discovered_id"]
+            for row in [
+                *removed_matches,
+                *_restated_certified_matches(ontology, stored_terms, stored_attributes),
+            ]
+        )
+
+    removed = {"reference_terms": 0, "reference_attributes": 0}
+    if gone_attributes:
+        removed["reference_attributes"] = len(
+            store().query_write(
+                attributes_table.delete()
+                .where(
+                    attributes_table.c.id.in_([row["id"] for row in gone_attributes])
+                )
+                .returning(attributes_table.c.id)
+            )
+        )
+
+    # Terms. A term leaving is deleted only after the attributes have moved,
+    # since deleting it takes its attributes with it; until then it steps out
+    # of the way of any term taking its name.
+    changed_terms = {
+        term.id: stored_terms[term.id]["id"]
+        for term in ontology.terms
+        if term.id in stored_terms
+        and (
+            stored_terms[term.id]["name"] != term.name
+            or (stored_terms[term.id]["description"] or "") != term.description
+            or list(stored_terms[term.id]["synonyms"] or []) != term.synonyms
+        )
+    }
+    stepping_aside = [
+        stored_terms[term.id]["id"]
+        for term in ontology.terms
+        if term.id in changed_terms and stored_terms[term.id]["name"] != term.name
+    ]
+    stepping_aside.extend(row["id"] for row in gone_terms)
+    if stepping_aside:
+        store().query_write(
+            update(terms_table)
+            .where(terms_table.c.id.in_(stepping_aside))
+            .values(name=_temporary_name(terms_table))
+        )
+
+    term_row_ids: dict[str, str] = {}
+    new_terms: list[dict[str, Any]] = []
+    for term in ontology.terms:
+        values = {
+            "name": term.name,
+            "description": term.description,
+            "synonyms": term.synonyms,
+        }
+        if term.id not in stored_terms:
+            new_terms.append(
+                {
+                    **values,
+                    "reference_ontology_id": ontology_id,
+                    "imported_id": term.id,
+                }
+            )
+            continue
+        term_row_ids[term.id] = stored_terms[term.id]["id"]
+        if term.id in changed_terms:
+            store().query_write(
+                update(terms_table)
+                .where(terms_table.c.id == changed_terms[term.id])
+                .values(**values)
+            )
+            updated["reference_terms"] += 1
+            _queue_reference_vector(
+                embed_buffer, ontology_id, changed_terms[term.id], term
+            )
+        else:
+            skipped["reference_terms"] += 1
+    if new_terms:
+        for row in store().query_write(
+            insert(terms_table)
+            .values(new_terms)
+            .returning(terms_table.c.id, terms_table.c.imported_id)
+        ):
+            term_row_ids[row["imported_id"]] = row["id"]
+        created["reference_terms"] += len(new_terms)
+        for term in ontology.terms:
+            if term.id not in stored_terms:
+                _queue_reference_vector(
+                    embed_buffer, ontology_id, term_row_ids[term.id], term
+                )
+
+    # Attributes, the same way. An attribute that moves term also steps aside
+    # first, since its name may be taken in the term it is leaving or joining.
+    changed_attributes: dict[str, dict[str, Any]] = {}
+    new_attributes: list[dict[str, Any]] = []
+    for term in ontology.terms:
+        for attribute in term.attributes:
+            values = {
+                "reference_term_id": term_row_ids[term.id],
+                "name": attribute.name,
+                "description": attribute.description,
+                "datatype": attribute.datatype,
+            }
+            stored = stored_attributes.get(attribute.id)
+            if stored is None:
+                new_attributes.append({**values, "imported_id": attribute.id})
+            elif (
+                stored["reference_term_id"] != values["reference_term_id"]
+                or stored["name"] != attribute.name
+                or (stored["description"] or "") != attribute.description
+                or (stored["datatype"] or "") != attribute.datatype
+            ):
+                changed_attributes[stored["id"]] = values
+            else:
+                skipped["reference_attributes"] += 1
+    stored_by_row = {row["id"]: row for row in stored_attributes.values()}
+    moving = [
+        row_id
+        for row_id, values in changed_attributes.items()
+        if stored_by_row[row_id]["name"] != values["name"]
+        or stored_by_row[row_id]["reference_term_id"] != values["reference_term_id"]
+    ]
+    if moving:
+        store().query_write(
+            update(attributes_table)
+            .where(attributes_table.c.id.in_(moving))
+            .values(name=_temporary_name(attributes_table))
+        )
+    for row_id, values in changed_attributes.items():
+        store().query_write(
+            update(attributes_table)
+            .where(attributes_table.c.id == row_id)
+            .values(**values)
+        )
+    updated["reference_attributes"] += len(changed_attributes)
+    if new_attributes:
+        store().query_write(insert(attributes_table).values(new_attributes))
+        created["reference_attributes"] += len(new_attributes)
+
+    if gone_terms:
+        removed["reference_terms"] = len(
+            store().query_write(
+                terms_table.delete()
+                .where(terms_table.c.id.in_([row["id"] for row in gone_terms]))
+                .returning(terms_table.c.id)
+            )
+        )
+        if embed_buffer is not None:
+            embed_buffer.removed_reference_ids.update(row["id"] for row in gone_terms)
+            embed_buffer.reference_ontology_ids.add(ontology_id)
+
+    changed = bool(
+        removed["reference_terms"]
+        or removed["reference_attributes"]
+        or changed_terms
+        or new_terms
+        or changed_attributes
+        or new_attributes
+    )
+    return removed, removed_matches, changed
+
+
+# ---------------------------------------------------------------------------
+# Matches to reference ontologies
+# ---------------------------------------------------------------------------
+#
+# A term or attribute in the document lists its matches by reference ontology
+# name and the id the ontology's document gave the reference term or
+# attribute. They are resolved to this store's rows here, so a document from
+# another store finds the same reference terms under different row ids.
+
+_SUGGESTED = s.MatchStatus.SUGGESTED.value
+_LIVE_STATUSES = (s.MatchStatus.SUGGESTED.value, s.MatchStatus.CERTIFIED.value)
+
+
+@dataclass(frozen=True)
+class _MatchKind:
+    """What differs between term matches and attribute matches."""
+
+    #: The entity name the import's conflicts and reports use.
+    entity: str
+    #: The key of the summary's created / updated / skipped counts.
+    count_key: str
+    link: Any
+    owner_column: str
+    reference_column: str
+    #: The reference table, and what to call a row of it in a report.
+    reference: Any
+    reference_name: str
+
+
+_TERM_MATCHES = _MatchKind(
+    entity="term",
+    count_key="term_matches",
+    link=s.term__reference_term,
+    owner_column="term_id",
+    reference_column="reference_term_id",
+    reference=s.reference_term,
+    reference_name="reference term",
+)
+_ATTRIBUTE_MATCHES = _MatchKind(
+    entity="column_attribute",
+    count_key="attribute_matches",
+    link=s.column_attribute__reference_attribute,
+    owner_column="attribute_id",
+    reference_column="reference_attribute_id",
+    reference=s.reference_attribute,
+    reference_name="reference attribute",
+)
+
+
+def _with_reference_ontology(kind: _MatchKind) -> tuple[Any, Any]:
+    """The match table joined to its reference rows, and their ontology id column.
+
+    A reference attribute reaches its ontology through its reference term.
+    """
+    link, reference = kind.link, kind.reference
+    joined = link.join(reference, reference.c.id == link.c[kind.reference_column])
+    if reference is s.reference_term:
+        return joined, reference.c.reference_ontology_id
+    return (
+        joined.join(
+            s.reference_term,
+            s.reference_term.c.id == reference.c.reference_term_id,
+        ),
+        s.reference_term.c.reference_ontology_id,
+    )
+
+
+def _document_matches(
+    document: AutoOntologyModelDocument,
+) -> list[tuple[_MatchKind, dict[str, tuple[str, list[ModelReferenceMatch]]]]]:
+    """Each kind with its owners: document id -> (name, matches).
+
+    An attribute linked to several columns is written once per column, each
+    copy with the same matches, so a match listed twice is read once.
+    """
+    terms: dict[str, tuple[str, list[ModelReferenceMatch]]] = {}
+    attributes: dict[str, tuple[str, list[ModelReferenceMatch]]] = {}
+    for term in document.semantic_layer.terms:
+        owners = [(terms, term.id, term.name, term.matches)]
+        owners.extend(
+            (attributes, attribute.id, attribute.name, attribute.matches)
+            for attribute in term.columns_attributes
+        )
+        for found, owner_id, name, matches in owners:
+            _, listed = found.setdefault(owner_id, (name, []))
+            listed.extend(match for match in matches if match not in listed)
+    return [(_TERM_MATCHES, terms), (_ATTRIBUTE_MATCHES, attributes)]
+
+
+def _validate_document_matches(document: AutoOntologyModelDocument) -> None:
+    """Refuse a document whose matches could not all hold at once.
+
+    A term or attribute holds at most one suggested-or-certified match per
+    reference ontology, and one status per reference term or attribute. A
+    document that breaks either is refused before anything is written, with
+    every problem listed.
+    """
+    problems: list[str] = []
+    for kind, owners in _document_matches(document):
+        for owner_id, (name, matches) in owners.items():
+            subject = f"{kind.entity.replace('_', ' ')} {owner_id!r} ({name!r})"
+            statuses: dict[tuple[str, str], set[str]] = {}
+            live: dict[str, set[str]] = {}
+            for match in matches:
+                statuses.setdefault((match.ontology, match.id), set()).add(match.status)
+                if match.status in _LIVE_STATUSES:
+                    live.setdefault(match.ontology, set()).add(match.id)
+            problems.extend(
+                f"{subject} lists {reference_id!r} of reference ontology "
+                f"{ontology!r} as {' and '.join(sorted(found))}"
+                for (ontology, reference_id), found in statuses.items()
+                if len(found) > 1
+            )
+            problems.extend(
+                f"{subject} has more than one suggested or certified match in "
+                f"reference ontology {ontology!r}: {', '.join(sorted(ids))}"
+                for ontology, ids in live.items()
+                if len(ids) > 1
+            )
+    if problems:
+        raise ModelImportValidationError(
+            f"Cannot import the reference matches: {'; '.join(problems)}"
+        )
+
+
+def _resolve_match_references(
+    kind: _MatchKind, ontology_ids: dict[str, str], wanted: set[tuple[str, str]]
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """(ontology name, document id) -> (row id, ontology row id), for those stored."""
+    if not wanted or not ontology_ids:
+        return {}
+    reference = kind.reference
+    if reference is s.reference_term:
+        source = reference
+        ontology_column = reference.c.reference_ontology_id
+    else:
+        source = reference.join(
+            s.reference_term,
+            s.reference_term.c.id == reference.c.reference_term_id,
+        )
+        ontology_column = s.reference_term.c.reference_ontology_id
+    names_by_id = {row_id: name for name, row_id in ontology_ids.items()}
+    resolved: dict[tuple[str, str], tuple[str, str]] = {}
+    for row in store().query_read(
+        select(
+            reference.c.id,
+            reference.c.imported_id,
+            ontology_column.label("ontology_id"),
+        )
+        .select_from(source)
+        .where(
+            ontology_column.in_(sorted(names_by_id)),
+            reference.c.imported_id.in_(sorted({key for _, key in wanted})),
+        )
+    ):
+        key = (names_by_id[row["ontology_id"]], row["imported_id"])
+        if key in wanted:
+            resolved[key] = (row["id"], row["ontology_id"])
+    return resolved
+
+
+def _stored_matches(
+    kind: _MatchKind, owner_ids: list[str]
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Owner row id -> reference row id -> the stored match.
+
+    Each match carries its status and its ontology (row id and name) and the
+    reference side's document id, which is how a conflict names it.
+    """
+    if not owner_ids:
+        return {}
+    link, reference = kind.link, kind.reference
+    joined, ontology_column = _with_reference_ontology(kind)
+    stored: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in store().query_read(
+        select(
+            link.c[kind.owner_column].label("owner_id"),
+            link.c[kind.reference_column].label("reference_id"),
+            link.c.status,
+            ontology_column.label("ontology_id"),
+            s.reference_ontology.c.name.label("ontology"),
+            reference.c.imported_id,
+        )
+        .select_from(
+            joined.join(
+                s.reference_ontology, s.reference_ontology.c.id == ontology_column
+            )
+        )
+        .where(link.c[kind.owner_column].in_(sorted(set(owner_ids))))
+    ):
+        stored.setdefault(row["owner_id"], {})[row["reference_id"]] = dict(row)
+    return stored
+
+
+def _match_view(ontology: str, reference_id: str, status: str) -> dict[str, str]:
+    return {"ontology": ontology, "id": reference_id, "status": status}
+
+
+def _import_reference_matches(
+    document: AutoOntologyModelDocument,
+    id_map: dict[str, str],
+    *,
+    replace: bool,
+    created: dict[str, int],
+    skipped: dict[str, int],
+    updated: dict[str, int],
+    conflicts: list[dict[str, Any]],
+    unresolved: list[dict[str, Any]],
+    user_id: str | None = None,
+) -> set[str]:
+    """Store the matches the document's terms and attributes list.
+
+    Each match created or changed records *user_id* as the one who did it.
+
+    A match naming an ontology, or a reference term or attribute, that this
+    store does not hold is skipped and listed in *unresolved*. Otherwise:
+
+    * A pair with no stored match is created with the document's status.
+    * A stored pair keeps its status without *replace*. With it, a stored
+      suggestion takes the document's status, while a certified or rejected
+      match is a person's decision: it keeps its status and the disagreement
+      goes into *conflicts*.
+    * A term or attribute holds one suggested-or-certified match per ontology.
+      A document's live match that would be a second one replaces a stored
+      suggestion under *replace*; a stored certified match, or any stored live
+      match without *replace*, is kept and the document's is reported.
+    * Under *replace*, a stored suggestion the document does not list is
+      removed from each term and attribute the document carries. Certified and
+      rejected matches stay.
+
+    Whenever a suggestion is removed, the term it belonged to (an attribute's
+    term, for an attribute's) is made due a check against that ontology again.
+    Otherwise a document with no matches at all -- any export from before
+    matches existed, any Ossie import -- would remove every suggestion while
+    the terms stayed recorded as checked, and none would ever be suggested
+    again.
+
+    Returns the ids of the terms and attributes whose certified matches
+    changed: a certified match was made, or a suggestion certified. Their
+    embedded text names their certified reference terms, so they must be
+    embedded again.
+
+    Runs after the reference ontology section, so matches to an ontology the
+    same document carries resolve.
+    """
+    kinds = _document_matches(document)
+    names = sorted(
+        {
+            match.ontology
+            for _, owners in kinds
+            for _, matches in owners.values()
+            for match in matches
+        }
+    )
+    ontology_ids = (
+        {
+            row["name"]: row["id"]
+            for row in store().query_read(
+                select(s.reference_ontology.c.id, s.reference_ontology.c.name).where(
+                    s.reference_ontology.c.name.in_(names)
+                )
+            )
+        }
+        if names
+        else {}
+    )
+
+    forgotten: set[tuple[str, str, str]] = set()
+    vocabulary_changed: set[str] = set()
+    for kind, owners in kinds:
+        if not replace and not any(matches for _, matches in owners.values()):
+            continue
+        live_ids = {
+            owner_id: id_map[owner_id] for owner_id in owners if owner_id in id_map
+        }
+        resolved = _resolve_match_references(
+            kind,
+            ontology_ids,
+            {
+                (match.ontology, match.id)
+                for _, matches in owners.values()
+                for match in matches
+            },
+        )
+        stored = _stored_matches(kind, list(live_ids.values()))
+        for owner_id, (name, matches) in owners.items():
+            live_id = live_ids.get(owner_id)
+            if live_id is None:
+                continue
+            _apply_owner_matches(
+                kind,
+                live_id,
+                owner_id,
+                name,
+                matches,
+                resolved,
+                ontology_ids,
+                stored.get(live_id, {}),
+                replace=replace,
+                created=created,
+                skipped=skipped,
+                updated=updated,
+                conflicts=conflicts,
+                unresolved=unresolved,
+                forgotten=forgotten,
+                vocabulary_changed=vocabulary_changed,
+                user_id=user_id,
+            )
+    _forget_reference_checks(forgotten)
+    return vocabulary_changed
+
+
+def _forget_reference_checks(forgotten: set[tuple[str, str, str]]) -> None:
+    """Make terms due a check again against the ontologies they lost suggestions in.
+
+    *forgotten* holds (entity, live id, ontology id) for each removed
+    suggestion; an attribute's suggestion makes its term due, since attributes
+    are checked as part of their term.
+    """
+    check = s.term__reference_ontology
+    for entity, live_id, ontology_id in sorted(forgotten):
+        term = (
+            check.c.term_id == live_id
+            if entity == _TERM_MATCHES.entity
+            else check.c.term_id.in_(
+                select(s.column_attribute__term.c.term_id).where(
+                    s.column_attribute__term.c.attribute_id == live_id
+                )
+            )
+        )
+        store().query_write(
+            check.delete().where(check.c.reference_ontology_id == ontology_id, term)
+        )
+
+
+def _queue_reference_vocabulary(
+    ids: set[str], embed_buffer: ImportEmbedBuffer | None
+) -> None:
+    """Queue terms and attributes whose certified matches changed for embedding.
+
+    They are rebuilt from the committed store after the import, as a changed
+    term is. A row this import already queued for one of them was built
+    before its matches were stored, so it is dropped and built again.
+    """
+    if embed_buffer is None or not ids:
+        return
+    embed_buffer.semantic_rows[:] = [
+        row
+        for row in embed_buffer.semantic_rows
+        if (row.get("metadata") or {}).get("id") not in ids
+    ]
+    embed_buffer.replaced_semantic_ids.update(ids)
+
+
+def _apply_owner_matches(
+    kind: _MatchKind,
+    live_id: str,
+    owner_id: str,
+    name: str,
+    matches: list[ModelReferenceMatch],
+    resolved: dict[tuple[str, str], tuple[str, str]],
+    ontology_ids: dict[str, str],
+    state: dict[str, dict[str, Any]],
+    *,
+    replace: bool,
+    created: dict[str, int],
+    skipped: dict[str, int],
+    updated: dict[str, int],
+    conflicts: list[dict[str, Any]],
+    unresolved: list[dict[str, Any]],
+    forgotten: set[tuple[str, str, str]],
+    vocabulary_changed: set[str],
+    user_id: str | None = None,
+) -> None:
+    """Apply one term's or attribute's matches, as :func:`_import_reference_matches`.
+
+    *state* is its stored matches by reference row id, kept in step with every
+    write, so each match is weighed against what the earlier ones left. Each
+    suggestion removed is added to *forgotten*, and *live_id* to
+    *vocabulary_changed* when a certified match is written.
+    """
+    link, owner_column, reference_column = (
+        kind.link,
+        kind.link.c[kind.owner_column],
+        kind.link.c[kind.reference_column],
+    )
+    count = kind.count_key
+
+    def _remove(reference_id: str) -> None:
+        store().query_write(
+            link.delete().where(
+                owner_column == live_id, reference_column == reference_id
+            )
+        )
+        removed = state.pop(reference_id)
+        if removed["status"] == _SUGGESTED:
+            forgotten.add((kind.entity, live_id, removed["ontology_id"]))
+        else:
+            vocabulary_changed.add(live_id)
+
+    def _report(kept: dict[str, Any], match: ModelReferenceMatch) -> None:
+        _conflict(
+            conflicts,
+            kind.entity,
+            live_id,
+            owner_id,
+            "reference_match",
+            _match_view(kept["ontology"], kept["imported_id"], kept["status"]),
+            _match_view(match.ontology, match.id, match.status),
+            kept["status"],
+        )
+
+    listed: set[str] = set()
+    for match in matches:
+        found = resolved.get((match.ontology, match.id))
+        if found is None:
+            unresolved.append(
+                {
+                    "entity": kind.entity,
+                    "id": live_id,
+                    "yaml_id": owner_id,
+                    "name": name,
+                    "ontology": match.ontology,
+                    "reference_id": match.id,
+                    "status": match.status,
+                    "reason": (
+                        f"no {kind.reference_name} with this id in the ontology"
+                        if match.ontology in ontology_ids
+                        else "no reference ontology with this name"
+                    ),
+                }
+            )
+            skipped[count] += 1
+            continue
+        reference_id, ontology_id = found
+        listed.add(reference_id)
+        current = state.get(reference_id)
+
+        if current is not None and (current["status"] == match.status or not replace):
+            skipped[count] += 1
+            continue
+        if current is not None and current["status"] != _SUGGESTED:
+            _report(current, match)
+            skipped[count] += 1
+            continue
+
+        if match.status in _LIVE_STATUSES:
+            others = [
+                other
+                for other_id, other in state.items()
+                if other_id != reference_id
+                and other["ontology_id"] == ontology_id
+                and other["status"] in _LIVE_STATUSES
+            ]
+            keeping = [
+                other
+                for other in others
+                if not replace or other["status"] != _SUGGESTED
+            ]
+            if keeping:
+                _report(keeping[0], match)
+                skipped[count] += 1
+                continue
+            for other in others:
+                _remove(other["reference_id"])
+
+        if current is None:
+            store().query_write(
+                insert(link).values(
+                    {
+                        kind.owner_column: live_id,
+                        kind.reference_column: reference_id,
+                        "status": match.status,
+                        "created_by": user_id,
+                        "modified_by": user_id,
+                    }
+                )
+            )
+            created[count] += 1
+        else:
+            store().query_write(
+                update(link)
+                .where(owner_column == live_id, reference_column == reference_id)
+                .values(status=match.status, modified=func.now(), modified_by=user_id)
+            )
+            updated[count] += 1
+        if match.status == s.MatchStatus.CERTIFIED.value:
+            vocabulary_changed.add(live_id)
+        state[reference_id] = {
+            "reference_id": reference_id,
+            "status": match.status,
+            "ontology_id": ontology_id,
+            "ontology": match.ontology,
+            "imported_id": match.id,
+        }
+
+    if replace:
+        for reference_id in [
+            other_id
+            for other_id, other in state.items()
+            if other["status"] == _SUGGESTED and other_id not in listed
+        ]:
+            _remove(reference_id)
 
 
 def _import_catalog(
@@ -1727,6 +2948,9 @@ def _queue_replacement_rows(embed_buffer: ImportEmbedBuffer) -> None:
         )
     )
     term_places = _term_database_names([t["id"] for t in terms])
+    # Certified reference names are part of the text, so a vector rebuilt
+    # here keeps them, or loses one whose match went.
+    term_references = fetch_certified_term_references(t["id"] for t in terms)
     for term in terms:
         for database_name in term_places.get(term["id"]) or [""]:
             new = build_term_semantic_rows(
@@ -1734,6 +2958,7 @@ def _queue_replacement_rows(embed_buffer: ImportEmbedBuffer) -> None:
                 live_id=term["id"],
                 name=term["name"],
                 description=term["description"] or "",
+                reference_terms=term_references.get(term["id"]),
             )
             rows.extend(new)
             if new:
@@ -1784,6 +3009,9 @@ def _queue_replacement_rows(embed_buffer: ImportEmbedBuffer) -> None:
             c["column_id"],
         )
     )
+    attribute_references = fetch_certified_attribute_references(
+        ctx["id"] for ctx in contexts
+    )
     placed: set[tuple[str, str]] = set()
     for ctx in contexts:
         if (ctx["id"], ctx["database_name"]) in placed:
@@ -1802,6 +3030,7 @@ def _queue_replacement_rows(embed_buffer: ImportEmbedBuffer) -> None:
             is_unique=bool(ctx["is_unique"]),
             sample_values=ctx["sample_values"],
             schema_name=ctx["schema_name"],
+            reference_attributes=attribute_references.get(ctx["id"]),
         )
         rows.extend(new)
         if new:
