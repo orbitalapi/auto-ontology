@@ -827,6 +827,40 @@ def test_a_document_holding_only_a_reference_ontology_is_native() -> None:
     )
 
 
+@patch("auto_ontology.server.model_interchange.service.dal.apply_import_model")
+def test_a_reference_attribute_says_whether_it_is_required(
+    mock_apply: MagicMock,
+) -> None:
+    """``required`` is optional in the document and false when left out."""
+    mock_apply.return_value = {}
+    yaml_text = """
+reference_ontology:
+  name: acme
+  terms:
+    - id: acme.LegalEntity
+      name: Legal Entity
+      attributes:
+        - id: acme.LegalName
+          name: Legal Name
+          required: true
+        - id: acme.TaxId
+          name: Tax Id
+          required: false
+        - id: acme.Lei
+          name: LEI
+"""
+
+    service.import_model(yaml_text, replace=False, embed=False)
+
+    imported = mock_apply.call_args[0][0]
+    [term] = imported.reference_ontology.terms
+    assert {attribute.id: attribute.required for attribute in term.attributes} == {
+        "acme.LegalName": True,
+        "acme.TaxId": False,
+        "acme.Lei": False,
+    }
+
+
 @pytest.mark.parametrize(
     "document",
     [

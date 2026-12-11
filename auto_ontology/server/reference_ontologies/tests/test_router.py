@@ -257,7 +257,12 @@ _ACME = [
         "description": "A person or organisation that can enter a contract.",
         "synonyms": ["Counterparty"],
         "attributes": [
-            {"id": "acme.LegalName", "name": "Legal Name", "datatype": "text"},
+            {
+                "id": "acme.LegalName",
+                "name": "Legal Name",
+                "datatype": "text",
+                "required": True,
+            },
             {"id": "acme.TaxId", "name": "Tax Id"},
         ],
     },
@@ -366,6 +371,7 @@ def test_an_ontologys_terms_come_by_name_in_pages_with_their_attributes(
                 # The import stores what a document leaves out as empty.
                 "description": "",
                 "datatype": "text",
+                "required": True,
             },
             {
                 "id": world.ref_attr["acme.TaxId"],
@@ -374,6 +380,7 @@ def test_an_ontologys_terms_come_by_name_in_pages_with_their_attributes(
                 "name": "Tax Id",
                 "description": "",
                 "datatype": "",
+                "required": False,
             },
         ],
     }
@@ -769,6 +776,7 @@ def test_an_attributes_matches_name_the_reference_attribute_and_its_term(
         "reference_attribute_imported_id": "acme.LegalName",
         "reference_attribute_name": "Legal Name",
         "reference_attribute_description": "",
+        "reference_attribute_required": True,
         "reference_term_id": world.ref["acme.LegalEntity"],
         "reference_term_name": "Legal Entity",
         "reference_ontology_id": world.ontology,

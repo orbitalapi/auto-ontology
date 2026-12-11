@@ -1425,6 +1425,7 @@ def _reference_terms() -> list[dict]:
                     "name": "Legal Name",
                     "description": "The registered name.",
                     "datatype": "text",
+                    "required": True,
                 },
                 {"id": "acme.TaxId", "name": "Tax Id", "datatype": "text"},
             ],
@@ -1524,6 +1525,9 @@ def test_importing_a_reference_ontology_creates_its_terms_and_attributes(
     assert attributes["acme.LegalName"]["name"] == "Legal Name"
     assert attributes["acme.LegalName"]["description"] == "The registered name."
     assert attributes["acme.LegalName"]["datatype"] == "text"
+    assert attributes["acme.LegalName"]["required"] is True
+    # An attribute that does not say is not required.
+    assert attributes["acme.TaxId"]["required"] is False
     assert set(_attributes(terms["acme.Contract"])) == {"acme.ContractDate"}
 
 
@@ -1905,6 +1909,63 @@ def test_the_revision_moves_only_when_the_ontology_changes(reference: str) -> No
     terms = _second_version() + [{"id": "acme.Payment", "name": "Payment"}]
     mi.apply_import_model(_reference_document(reference, terms=terms), replace=False)
     assert _revision(reference) == first + 3
+
+
+def _required_flipped() -> list[dict]:
+    """The first version with only the attributes' ``required`` turned around."""
+    terms = _reference_terms()
+    terms[0]["attributes"][0]["required"] = False
+    terms[0]["attributes"][1]["required"] = True
+    return terms
+
+
+def test_a_new_version_under_replace_updates_required(reference: str) -> None:
+    """``required`` is updated like any other field of an attribute.
+
+    It says nothing about what the attribute means, so a change to it alone
+    leaves the revision where it was, and queues nothing for embedding: no
+    term is checked again and nothing is re-embedded.
+    """
+    from auto_ontology.server.model_interchange.embed import ImportEmbedBuffer
+
+    mi.apply_import_model(_reference_document(reference), replace=True)
+    before = _attributes(_stored_terms(reference)["acme.LegalEntity"])
+    revision = _revision(reference)
+    buffer = ImportEmbedBuffer()
+
+    summary = mi.apply_import_model(
+        _reference_document(reference, terms=_required_flipped()),
+        replace=True,
+        embed_buffer=buffer,
+    )
+
+    assert summary["updated"]["reference_attributes"] == 2
+    assert summary["skipped"]["reference_attributes"] == 1
+    assert summary["updated"]["reference_terms"] == 0
+    after = _attributes(_stored_terms(reference)["acme.LegalEntity"])
+    assert after["acme.LegalName"]["required"] is False
+    assert after["acme.TaxId"]["required"] is True
+    assert {key: row["id"] for key, row in after.items()} == {
+        key: row["id"] for key, row in before.items()
+    }
+    assert _revision(reference) == revision
+    assert buffer.reference_rows == []
+    assert buffer.reference_ontology_ids == set()
+    assert buffer.replaced_semantic_ids == set()
+
+
+def test_a_new_version_without_replace_keeps_required(reference: str) -> None:
+    mi.apply_import_model(_reference_document(reference), replace=False)
+
+    summary = mi.apply_import_model(
+        _reference_document(reference, terms=_required_flipped()), replace=False
+    )
+
+    assert summary["updated"]["reference_attributes"] == 0
+    assert summary["skipped"]["reference_attributes"] == 3
+    attributes = _attributes(_stored_terms(reference)["acme.LegalEntity"])
+    assert attributes["acme.LegalName"]["required"] is True
+    assert attributes["acme.TaxId"]["required"] is False
 
 
 @pytest.mark.parametrize("replace", [True, False])

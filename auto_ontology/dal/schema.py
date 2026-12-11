@@ -1191,6 +1191,9 @@ reference_attribute = Table(
     Column("name", Text, nullable=False),
     Column("description", Text, nullable=True),
     Column("datatype", Text, nullable=True),
+    # Whether something matched to the reference term must have this attribute.
+    # Stored for the tools that read the ontology; nothing here acts on it.
+    Column("required", Boolean, nullable=False, server_default=text("false")),
     Column("imported_id", Text, nullable=False),
     UniqueConstraint(
         "reference_term_id", "name", name="uq_reference_attribute_term_name"

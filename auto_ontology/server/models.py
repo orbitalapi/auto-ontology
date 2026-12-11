@@ -1204,7 +1204,8 @@ class ReferenceOntology(ApiModel):
     """An imported reference ontology: a named, versioned vocabulary.
 
     ``revision`` goes up whenever an import changes the ontology or its
-    vectors are rebuilt. ``term_count`` is how many terms it holds.
+    vectors are rebuilt, except when the only change is to attributes'
+    ``required``. ``term_count`` is how many terms it holds.
     """
 
     id: str
@@ -1219,7 +1220,8 @@ class ReferenceAttribute(ApiModel):
     """A property of a reference term. It belongs to no column.
 
     ``imported_id`` is the id the ontology's document gave it, which stays the
-    same between versions; ``id`` is this store's own.
+    same between versions; ``id`` is this store's own. ``required`` says
+    whether something matched to the reference term must have this attribute.
     """
 
     id: str
@@ -1228,6 +1230,7 @@ class ReferenceAttribute(ApiModel):
     name: str
     description: str | None = None
     datatype: str | None = None
+    required: bool = False
 
 
 class ReferenceTerm(ApiModel):
@@ -1305,8 +1308,10 @@ class TermReferenceMatch(ApiModel):
 class AttributeReferenceMatch(ApiModel):
     """A discovered attribute's match to a reference attribute.
 
-    Names the reference term the reference attribute belongs to. ``status``
-    and the audit fields are as on :class:`TermReferenceMatch`.
+    Names the reference term the reference attribute belongs to.
+    ``reference_attribute_required`` is as ``required`` on
+    :class:`ReferenceAttribute`. ``status`` and the audit fields are as on
+    :class:`TermReferenceMatch`.
     """
 
     attribute_id: str
@@ -1314,6 +1319,7 @@ class AttributeReferenceMatch(ApiModel):
     reference_attribute_imported_id: str
     reference_attribute_name: str
     reference_attribute_description: str | None = None
+    reference_attribute_required: bool = False
     reference_term_id: str
     reference_term_name: str
     reference_ontology_id: str

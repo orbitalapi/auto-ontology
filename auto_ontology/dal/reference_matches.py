@@ -102,6 +102,7 @@ def fetch_attribute_matches(attribute_id: str) -> list[dict[str, Any]]:
             ref.c.imported_id.label("reference_attribute_imported_id"),
             ref.c.name.label("reference_attribute_name"),
             ref.c.description.label("reference_attribute_description"),
+            ref.c.required.label("reference_attribute_required"),
             ref_term.c.id.label("reference_term_id"),
             ref_term.c.name.label("reference_term_name"),
             ontology.c.id.label("reference_ontology_id"),

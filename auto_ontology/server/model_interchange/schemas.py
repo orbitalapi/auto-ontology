@@ -195,6 +195,8 @@ class ModelReferenceAttribute(BaseModel):
     name: str
     description: str = ""
     datatype: str = ""
+    #: Whether something matched to the reference term must have this attribute.
+    required: bool = False
 
 
 class ModelReferenceTerm(BaseModel):

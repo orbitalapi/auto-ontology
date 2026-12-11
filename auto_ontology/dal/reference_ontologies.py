@@ -113,6 +113,7 @@ def fetch_reference_terms(
                 attribute.c.name,
                 attribute.c.description,
                 attribute.c.datatype,
+                attribute.c.required,
             )
             .where(attribute.c.reference_term_id.in_(list(by_id)))
             .order_by(attribute.c.name)

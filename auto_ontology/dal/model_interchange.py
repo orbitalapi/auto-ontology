@@ -1444,7 +1444,9 @@ def _import_reference_ontology(
     are, counted as skipped, and only new ids are created.
 
     Either way, the ontology's revision goes up when anything in it changed,
-    so the match step checks its terms again. With an *embed_buffer*, the terms
+    so the match step checks its terms again. The one exception is an
+    attribute's ``required``: it is updated, but a change to it alone leaves
+    the revision where it was, since it does not change what anything means. With an *embed_buffer*, the terms
     created or whose text changed are queued for embedding, and the removed
     ones for deletion from the vector store.
     """
@@ -1475,6 +1477,7 @@ def _import_reference_ontology(
                 attributes_table.c.name,
                 attributes_table.c.description,
                 attributes_table.c.datatype,
+                attributes_table.c.required,
             )
             .select_from(
                 attributes_table.join(
@@ -1578,6 +1581,7 @@ def _add_reference_rows(
             "name": attribute.name,
             "description": attribute.description,
             "datatype": attribute.datatype,
+            "required": attribute.required,
         }
         for term in ontology.terms
         for attribute in term.attributes
@@ -1763,7 +1767,11 @@ def _replace_reference_rows(
 
     # Attributes, the same way. An attribute that moves term also steps aside
     # first, since its name may be taken in the term it is leaving or joining.
+    # An attribute whose only change is `required` is updated too, but that
+    # says nothing about what it means, so on its own it does not move the
+    # ontology's revision and no term is checked again.
     changed_attributes: dict[str, dict[str, Any]] = {}
+    required_only: set[str] = set()
     new_attributes: list[dict[str, Any]] = []
     for term in ontology.terms:
         for attribute in term.attributes:
@@ -1772,6 +1780,7 @@ def _replace_reference_rows(
                 "name": attribute.name,
                 "description": attribute.description,
                 "datatype": attribute.datatype,
+                "required": attribute.required,
             }
             stored = stored_attributes.get(attribute.id)
             if stored is None:
@@ -1783,6 +1792,9 @@ def _replace_reference_rows(
                 or (stored["datatype"] or "") != attribute.datatype
             ):
                 changed_attributes[stored["id"]] = values
+            elif stored["required"] != attribute.required:
+                changed_attributes[stored["id"]] = values
+                required_only.add(stored["id"])
             else:
                 skipped["reference_attributes"] += 1
     stored_by_row = {row["id"]: row for row in stored_attributes.values()}
@@ -1826,7 +1838,7 @@ def _replace_reference_rows(
         or removed["reference_attributes"]
         or changed_terms
         or new_terms
-        or changed_attributes
+        or changed_attributes.keys() - required_only
         or new_attributes
     )
     return removed, removed_matches, changed

@@ -18,7 +18,7 @@
       },
       "AttributeReferenceMatch": {
         "additionalProperties": true,
-        "description": "A discovered attribute's match to a reference attribute.\n\nNames the reference term the reference attribute belongs to. ``status``\nand the audit fields are as on :class:`TermReferenceMatch`.",
+        "description": "A discovered attribute's match to a reference attribute.\n\nNames the reference term the reference attribute belongs to.\n``reference_attribute_required`` is as ``required`` on\n:class:`ReferenceAttribute`. ``status`` and the audit fields are as on\n:class:`TermReferenceMatch`.",
         "properties": {
           "attribute_id": {
             "title": "Attribute Id",
@@ -92,6 +92,11 @@
           "reference_attribute_name": {
             "title": "Reference Attribute Name",
             "type": "string"
+          },
+          "reference_attribute_required": {
+            "default": false,
+            "title": "Reference Attribute Required",
+            "type": "boolean"
           },
           "reference_ontology_id": {
             "title": "Reference Ontology Id",
@@ -3972,7 +3977,7 @@
       },
       "ReferenceAttribute": {
         "additionalProperties": true,
-        "description": "A property of a reference term. It belongs to no column.\n\n``imported_id`` is the id the ontology's document gave it, which stays the\nsame between versions; ``id`` is this store's own.",
+        "description": "A property of a reference term. It belongs to no column.\n\n``imported_id`` is the id the ontology's document gave it, which stays the\nsame between versions; ``id`` is this store's own. ``required`` says\nwhether something matched to the reference term must have this attribute.",
         "properties": {
           "datatype": {
             "anyOf": [
@@ -4011,6 +4016,11 @@
           "reference_term_id": {
             "title": "Reference Term Id",
             "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4162,7 +4172,7 @@
       },
       "ReferenceOntology": {
         "additionalProperties": true,
-        "description": "An imported reference ontology: a named, versioned vocabulary.\n\n``revision`` goes up whenever an import changes the ontology or its\nvectors are rebuilt. ``term_count`` is how many terms it holds.",
+        "description": "An imported reference ontology: a named, versioned vocabulary.\n\n``revision`` goes up whenever an import changes the ontology or its\nvectors are rebuilt, except when the only change is to attributes'\n``required``. ``term_count`` is how many terms it holds.",
         "properties": {
           "description": {
             "anyOf": [
